@@ -10,12 +10,16 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'lcov'],
       include: [
+        'src/lib/api.ts',
         'src/lib/flowSync.ts',
         'src/lib/preferences.ts',
         'src/lib/sqlMetadata.ts',
         'src/lib/theme.ts',
         'src/hooks/**/*.ts',
+        'src/components/ErrorBoundary.tsx',
         'src/components/ThemeToggle.tsx',
+        'src/components/ToastBanner.tsx',
+        'src/components/WorkspaceTabs.tsx',
       ],
       exclude: ['src/**/*.test.{ts,tsx}'],
       thresholds: {

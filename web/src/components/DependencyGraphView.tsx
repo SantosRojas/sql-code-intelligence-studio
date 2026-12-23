@@ -8,9 +8,16 @@ interface Props {
   loading: boolean;
   theme: ResolvedTheme;
   onEdgeSelect?: (line: number) => void;
+  onCancel?: () => void;
 }
 
-export default function DependencyGraphView({ graph, loading, theme, onEdgeSelect }: Props) {
+export default function DependencyGraphView({
+  graph,
+  loading,
+  theme,
+  onEdgeSelect,
+  onCancel,
+}: Props) {
   const nodes = useMemo(() => graph?.nodes.map((node) => ({
     id: node.id,
     title: node.name,
@@ -26,7 +33,22 @@ export default function DependencyGraphView({ graph, loading, theme, onEdgeSelec
   })) ?? [], [graph]);
 
   if (loading) {
-    return <div className="panel-loading"><span className="spinner dark" /> Explorando dependencias de forma recursiva…</div>;
+    return (
+      <div className="panel-loading panel-loading-column" role="status" aria-live="polite">
+        <div className="panel-loading-row">
+          <span className="spinner dark" aria-hidden="true" />
+          <span>Explorando dependencias de forma recursiva…</span>
+        </div>
+        <p className="panel-loading-hint">
+          Esta operación puede tardar hasta 90 segundos en objetos con múltiples niveles de dependencia.
+        </p>
+        {onCancel && (
+          <button type="button" className="cancel-action" onClick={onCancel}>
+            Cancelar
+          </button>
+        )}
+      </div>
+    );
   }
   if (!graph) {
     return <div className="empty-state"><strong>Mapa de dependencias pendiente</strong><span>Genera el mapa desde la pestaña Dependencias. El recorrido está limitado por profundidad y cantidad de objetos.</span></div>;

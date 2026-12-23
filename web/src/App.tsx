@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Editor from '@monaco-editor/react';
 import {
-  Activity, AlertCircle, ArrowDownToLine, ArrowLeftRight, Braces, Check, ChevronDown, ChevronsLeft,
+  AlertCircle, ArrowDownToLine, ArrowLeftRight, Braces, Check, ChevronDown, ChevronsLeft,
   CircleHelp, Code2, Columns2, Copy, Database, FileCode2, FileSearch, KeyRound, Layers3,
   LockKeyhole, LogOut, Maximize2, Minimize2, Network, RefreshCw, Search, Server, Settings2,
-  ShieldCheck, Table2, Workflow, X,
+  ShieldCheck, Table2, Workflow,
 } from 'lucide-react';
 import FlowDiagram from './components/FlowDiagram';
 import DependencyGraphView from './components/DependencyGraphView';
 import DataLineageView from './components/DataLineageView';
 import ThemeToggle from './components/ThemeToggle';
+import ToastBanner, { type Notice } from './components/ToastBanner';
+import WorkspaceTabs, {
+  workspacePanelId,
+  workspaceTabId,
+  type TabKey,
+} from './components/WorkspaceTabs';
 import {
   analyzeSql, checkAccess, clearAccessToken, exploreDependencyGraph, getAccessToken, getObject,
-  searchObjects, setAccessToken, testConnection,
+  isApiError, onUnauthorized, searchObjects, setAccessToken, testConnection,
 } from './lib/api';
 import {
   COMPATIBILITY_OPTIONS, compatibilityFromProductVersion, objectKindLabel, objectKindTone,
@@ -31,13 +37,15 @@ const initialConnection: SqlConnection = {
   host: '', port: 1433, database: '', username: '', password: '', trustServerCertificate: false,
 };
 
-type TabKey = 'code' | 'split' | 'diagram' | 'dependencies' | 'dependency-map' | 'lineage';
-
 function objectKindIcon(type: string) {
   if (type.includes('PROCEDURE')) return <Braces size={15} />;
   if (type === 'VIEW') return <Table2 size={15} />;
   if (type.includes('FUNCTION')) return <Code2 size={15} />;
   return <FileCode2 size={15} />;
+}
+
+function errorMessageOrFallback(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 export default function App() {
@@ -61,11 +69,18 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('code');
   const [loadingObject, setLoadingObject] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
-  const [notice, setNotice] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [copied, setCopied] = useState(false);
   const [showConnection, setShowConnection] = useState(true);
+
   const analysisRequestRef = useRef(0);
   const dependencyRequestRef = useRef(0);
+  const searchRequestRef = useRef(0);
+  const analysisAbortRef = useRef<AbortController | null>(null);
+  const dependencyAbortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const fullscreenButtonRef = useRef<HTMLButtonElement | null>(null);
+  const wasFullscreenRef = useRef(false);
 
   const { themePreference, resolvedTheme, changeTheme } = useStudioTheme();
   const {
@@ -85,19 +100,99 @@ export default function App() {
     handleEditorMount, jumpToLine, handleFlowNodeSelect, resetFlowSync,
   } = useCodeFlowSync({ analysis, activeTab, editorVisible, ensureEditorTab });
 
+  const abortAnalysisRequest = useCallback(() => {
+    analysisRequestRef.current += 1;
+    analysisAbortRef.current?.abort();
+    analysisAbortRef.current = null;
+  }, []);
+
+  const abortDependencyRequest = useCallback(() => {
+    dependencyRequestRef.current += 1;
+    dependencyAbortRef.current?.abort();
+    dependencyAbortRef.current = null;
+  }, []);
+
+  const abortSearchRequest = useCallback(() => {
+    searchRequestRef.current += 1;
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+  }, []);
+
+  const abortAllRequests = useCallback(() => {
+    abortAnalysisRequest();
+    abortDependencyRequest();
+    abortSearchRequest();
+  }, [abortAnalysisRequest, abortDependencyRequest, abortSearchRequest]);
+
+  const resetSessionState = useCallback(() => {
+    abortAllRequests();
+    setConnecting(false);
+    setSearching(false);
+    setLoadingObject(false);
+    setAnalyzing(false);
+    setExploringDependencies(false);
+    setConnection(null);
+    setConnectionInfo(null);
+    setObjects([]);
+    setActiveObject(null);
+    setAnalysis(null);
+    setDependencyGraph(null);
+    setNotice(null);
+    resetFlowSync();
+    setConnectionForm((current) => ({ ...current, password: '' }));
+  }, [abortAllRequests, resetFlowSync]);
+
+  const reportErrorNotice = useCallback((error: unknown, fallback: string) => {
+    if (isApiError(error) && (error.isAborted || error.isUnauthorized)) {
+      return;
+    }
+    setNotice({ type: 'error', message: errorMessageOrFallback(error, fallback) });
+  }, []);
+
+  useEffect(() => () => {
+    abortAllRequests();
+  }, [abortAllRequests]);
+
+  useEffect(() => {
+    return onUnauthorized((error) => {
+      resetSessionState();
+      setToken('');
+      setAuthError(
+        error.message || 'Tu sesión expiró o el token de acceso ya no es válido. Ingresa el token configurado en el servidor.',
+      );
+      if (isViewFullscreen) {
+        void exitFullscreenView();
+      }
+    });
+  }, [exitFullscreenView, isViewFullscreen, resetSessionState]);
+
+  useEffect(() => {
+    if (wasFullscreenRef.current && !isViewFullscreen) {
+      fullscreenButtonRef.current?.focus();
+    }
+    wasFullscreenRef.current = isViewFullscreen;
+  }, [isViewFullscreen]);
+
   useEffect(() => {
     if (!accessToken) {
       setAuthChecked(true);
       return;
     }
-    checkAccess()
+    const controller = new AbortController();
+    checkAccess(controller.signal)
       .then(() => setAuthError(''))
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (isApiError(error) && error.isAborted) return;
         clearAccessToken();
         setToken('');
         setAuthError('El token guardado ya no es válido. Ingresa el token configurado en el servidor.');
       })
-      .finally(() => setAuthChecked(true));
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setAuthChecked(true);
+        }
+      });
+    return () => controller.abort();
   }, [accessToken]);
 
   useEffect(() => {
@@ -125,15 +220,44 @@ export default function App() {
       setAuthError('');
     } catch (error) {
       clearAccessToken();
-      setAuthError(error instanceof Error ? error.message : 'No se pudo validar el token.');
+      setAuthError(errorMessageOrFallback(error, 'No se pudo validar el token.'));
       setToken('');
     }
   };
 
+  const loadObjects = useCallback(async (
+    currentConnection: SqlConnection,
+    query: string,
+    kind: ObjectKind,
+  ) => {
+    abortSearchRequest();
+    const requestId = searchRequestRef.current;
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    setSearching(true);
+    try {
+      const found = await searchObjects(currentConnection, query, kind, controller.signal);
+      if (requestId === searchRequestRef.current) {
+        setObjects(found);
+      }
+    } catch (error) {
+      if (requestId === searchRequestRef.current) {
+        reportErrorNotice(error, 'No se pudieron buscar objetos.');
+      }
+    } finally {
+      if (requestId === searchRequestRef.current) {
+        searchAbortRef.current = null;
+        setSearching(false);
+      }
+    }
+  }, [abortSearchRequest, reportErrorNotice]);
+
   const connectToSql = async (event: FormEvent) => {
     event.preventDefault();
-    analysisRequestRef.current += 1;
-    dependencyRequestRef.current += 1;
+    abortAllRequests();
+    const connectController = new AbortController();
+    searchAbortRef.current = connectController;
+    const connectRequestId = searchRequestRef.current;
     setExploringDependencies(false);
     setLoadingObject(false);
     setAnalyzing(false);
@@ -146,8 +270,10 @@ export default function App() {
     setConnecting(true);
     setNotice(null);
     try {
-      const result = await testConnection(connectionForm);
-      setConnection({ ...connectionForm });
+      const result = await testConnection(connectionForm, connectController.signal);
+      if (connectRequestId !== searchRequestRef.current) return;
+      const establishedConnection = { ...connectionForm };
+      setConnection(establishedConnection);
       setConnectionInfo(result);
       const detectedLevel = compatibilityFromProductVersion(result.productVersion);
       setCompatibilityLevel(detectedLevel);
@@ -157,31 +283,18 @@ export default function App() {
       setDependencyGraph(null);
       setNotice({ type: 'success', message: `Conexión establecida con ${result.serverName || result.databaseName}.` });
       setShowConnection(false);
-      await loadObjects({ ...connectionForm }, searchText, objectFilter);
+      await loadObjects(establishedConnection, searchText, objectFilter);
     } catch (error) {
+      if (connectRequestId !== searchRequestRef.current) return;
       setConnection(null);
       setConnectionInfo(null);
-      setNotice({ type: 'error', message: error instanceof Error ? error.message : 'No se pudo conectar a SQL Server.' });
+      reportErrorNotice(error, 'No se pudo conectar a SQL Server.');
     } finally {
-      setConnecting(false);
+      if (connectRequestId === searchRequestRef.current) {
+        setConnecting(false);
+      }
     }
   };
-
-  const loadObjects = useCallback(async (
-    currentConnection: SqlConnection,
-    query: string,
-    kind: ObjectKind,
-  ) => {
-    setSearching(true);
-    try {
-      const found = await searchObjects(currentConnection, query, kind);
-      setObjects(found);
-    } catch (error) {
-      setNotice({ type: 'error', message: error instanceof Error ? error.message : 'No se pudieron buscar objetos.' });
-    } finally {
-      setSearching(false);
-    }
-  }, []);
 
   const runSearch = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -191,8 +304,12 @@ export default function App() {
 
   const selectObject = async (summary: SqlObjectSummary) => {
     if (!connection) return;
-    const requestId = ++analysisRequestRef.current;
-    dependencyRequestRef.current += 1;
+    abortAnalysisRequest();
+    abortDependencyRequest();
+    const requestId = analysisRequestRef.current;
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
+
     setExploringDependencies(false);
     setLoadingObject(true);
     setActiveTab((current) => (current === 'split' ? 'split' : 'code'));
@@ -201,18 +318,24 @@ export default function App() {
     setAnalysis(null);
     setDependencyGraph(null);
     try {
-      const object = await getObject(connection, summary.schemaName, summary.objectName);
+      const object = await getObject(
+        connection,
+        summary.schemaName,
+        summary.objectName,
+        controller.signal,
+      );
       if (requestId !== analysisRequestRef.current) return;
       setActiveObject(object);
       setAnalyzing(true);
-      const result = await analyzeSql(object.definition, compatibilityLevel);
+      const result = await analyzeSql(object.definition, compatibilityLevel, controller.signal);
       if (requestId === analysisRequestRef.current) setAnalysis(result);
     } catch (error) {
       if (requestId === analysisRequestRef.current) {
-        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'No se pudo recuperar o analizar el objeto.' });
+        reportErrorNotice(error, 'No se pudo recuperar o analizar el objeto.');
       }
     } finally {
       if (requestId === analysisRequestRef.current) {
+        analysisAbortRef.current = null;
         setAnalyzing(false);
         setLoadingObject(false);
       }
@@ -221,50 +344,76 @@ export default function App() {
 
   const reanalyze = async () => {
     if (!activeObject) return;
-    const requestId = ++analysisRequestRef.current;
+    abortAnalysisRequest();
+    const requestId = analysisRequestRef.current;
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
     setAnalyzing(true);
     try {
-      const result = await analyzeSql(activeObject.definition, compatibilityLevel);
+      const result = await analyzeSql(activeObject.definition, compatibilityLevel, controller.signal);
       if (requestId === analysisRequestRef.current) {
         setAnalysis(result);
-        setNotice({ type: result.isValid ? 'success' : 'info', message: result.isValid ? 'Análisis completado sin errores de sintaxis.' : 'El parser encontró advertencias o errores. Revisa el panel de diagnóstico.' });
+        setNotice({
+          type: result.isValid ? 'success' : 'info',
+          message: result.isValid
+            ? 'Análisis completado sin errores de sintaxis.'
+            : 'El parser encontró advertencias o errores. Revisa el panel de diagnóstico.',
+        });
       }
     } catch (error) {
       if (requestId === analysisRequestRef.current) {
-        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'Falló el análisis T-SQL.' });
+        reportErrorNotice(error, 'Falló el análisis T-SQL.');
       }
     } finally {
-      if (requestId === analysisRequestRef.current) setAnalyzing(false);
+      if (requestId === analysisRequestRef.current) {
+        analysisAbortRef.current = null;
+        setAnalyzing(false);
+      }
     }
   };
 
   const changeCompatibility = async (level: number) => {
     setCompatibilityLevel(level);
-    const requestId = ++analysisRequestRef.current;
-    dependencyRequestRef.current += 1;
+    abortAnalysisRequest();
+    abortDependencyRequest();
+    const requestId = analysisRequestRef.current;
     setExploringDependencies(false);
     setDependencyGraph(null);
     if (activeTab === 'dependency-map') setActiveTab('dependencies');
     if (!activeObject) return;
 
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
     setAnalysis(null);
     setAnalyzing(true);
     try {
-      const result = await analyzeSql(activeObject.definition, level);
+      const result = await analyzeSql(activeObject.definition, level, controller.signal);
       if (requestId === analysisRequestRef.current) setAnalysis(result);
     } catch (error) {
       if (requestId === analysisRequestRef.current) {
-        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'Falló el análisis T-SQL.' });
+        reportErrorNotice(error, 'Falló el análisis T-SQL.');
       }
     } finally {
-      if (requestId === analysisRequestRef.current) setAnalyzing(false);
+      if (requestId === analysisRequestRef.current) {
+        analysisAbortRef.current = null;
+        setAnalyzing(false);
+      }
     }
   };
+
+  const cancelDependencyExploration = useCallback(() => {
+    abortDependencyRequest();
+    setExploringDependencies(false);
+    setNotice({ type: 'info', message: 'Exploración de dependencias cancelada.' });
+  }, [abortDependencyRequest]);
 
   const openDependencyMap = async () => {
     setActiveTab('dependency-map');
     if (!connection || !activeObject || dependencyGraph || exploringDependencies) return;
-    const requestId = ++dependencyRequestRef.current;
+    abortDependencyRequest();
+    const requestId = dependencyRequestRef.current;
+    const controller = new AbortController();
+    dependencyAbortRef.current = controller;
     const selectedConnection = { ...connection };
     const selectedObject = { ...activeObject };
     const selectedCompatibility = compatibilityLevel;
@@ -277,41 +426,52 @@ export default function App() {
         3,
         60,
         selectedCompatibility,
+        controller.signal,
       );
       if (requestId === dependencyRequestRef.current) setDependencyGraph(graph);
     } catch (error) {
       if (requestId === dependencyRequestRef.current) {
-        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'No se pudo construir el mapa de dependencias.' });
+        reportErrorNotice(error, 'No se pudo construir el mapa de dependencias.');
       }
     } finally {
-      if (requestId === dependencyRequestRef.current) setExploringDependencies(false);
+      if (requestId === dependencyRequestRef.current) {
+        dependencyAbortRef.current = null;
+        setExploringDependencies(false);
+      }
     }
   };
 
+  const handleSelectTab = (tab: TabKey) => {
+    if (tab === 'dependency-map') {
+      void openDependencyMap();
+      return;
+    }
+    setActiveTab(tab);
+  };
+
   const logout = () => {
-    analysisRequestRef.current += 1;
-    dependencyRequestRef.current += 1;
-    setLoadingObject(false);
-    setAnalyzing(false);
-    setExploringDependencies(false);
+    resetSessionState();
     clearAccessToken();
     setToken('');
-    setConnection(null);
-    setConnectionInfo(null);
-    setObjects([]);
-    setActiveObject(null);
-    setAnalysis(null);
-    setDependencyGraph(null);
-    resetFlowSync();
     if (isViewFullscreen) void exitFullscreenView();
-    setConnectionForm((current) => ({ ...current, password: '' }));
   };
 
   const copyCode = async () => {
     if (!activeObject) return;
-    await navigator.clipboard.writeText(activeObject.definition);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Portapapeles no disponible.');
+      }
+      await navigator.clipboard.writeText(activeObject.definition);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+      setNotice({
+        type: 'error',
+        message: 'No se pudo copiar el código al portapapeles. Verifica los permisos del navegador.',
+      });
+    }
   };
 
   const downloadCode = () => {
@@ -350,7 +510,7 @@ export default function App() {
           <p>Ingresa el token de acceso configurado en el despliegue para abrir el explorador SQL.</p>
           <label className="field-label" htmlFor="access-token">Token de acceso</label>
           <div className="input-with-icon"><KeyRound size={17} /><input id="access-token" type="password" autoComplete="current-password" value={tokenInput} onChange={(event) => setTokenInput(event.target.value)} placeholder="Token de APP_ACCESS_TOKEN" required /></div>
-          {authError && <div className="inline-error"><AlertCircle size={15} />{authError}</div>}
+          {authError && <div className="inline-error" role="alert"><AlertCircle size={15} />{authError}</div>}
           <button className="primary-button full" type="submit">Acceder al Studio <ArrowDownToLine size={16} /></button>
           <div className="login-security"><ShieldCheck size={15} /> Token validado por el backend · Solo se conserva en esta sesión de pestaña</div>
         </form>
@@ -384,7 +544,7 @@ export default function App() {
         <div className="diagnostics-panel">
           <div className="diagnostics-heading"><AlertCircle size={15} /> Diagnósticos del parser ({analysis.diagnostics.length})</div>
           {analysis.diagnostics.slice(0, 8).map((item, index) => (
-            <button key={`${item.number}-${index}`} onClick={() => jumpToLine(item.line)}><span>L{item.line}:{item.column}</span>{item.message}</button>
+            <button type="button" key={`${item.number}-${index}`} onClick={() => jumpToLine(item.line)}><span>L{item.line}:{item.column}</span>{item.message}</button>
           ))}
         </div>
       )}
@@ -427,7 +587,7 @@ export default function App() {
             <div className="connected-indicator"><span /> Conectado</div>
             <strong>{connectionInfo.serverName || connection?.host}</strong>
             <span>{connectionInfo.databaseName}</span>
-            <button className="subtle-button" onClick={() => setShowConnection(true)}><Settings2 size={14} /> Configurar conexión</button>
+            <button type="button" className="subtle-button" onClick={() => setShowConnection(true)}><Settings2 size={14} /> Configurar conexión</button>
           </div>
         ) : (
           <form className="connection-form" onSubmit={connectToSql}>
@@ -449,11 +609,11 @@ export default function App() {
         {connection && (
           <>
             <form className="object-search" onSubmit={runSearch}>
-              <Search size={15} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Buscar por nombre…" /><button type="submit" aria-label="Buscar" disabled={searching}><Search size={14} /></button>
+              <Search size={15} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Buscar por nombre…" aria-label="Buscar objetos por nombre" /><button type="submit" aria-label="Buscar" disabled={searching}><Search size={14} /></button>
             </form>
             <div className="filter-row">
               {(['all', 'procedure', 'view', 'function'] as ObjectKind[]).map((kind) => (
-                <button key={kind} className={objectFilter === kind ? 'filter-chip active' : 'filter-chip'} onClick={() => { setObjectFilter(kind); void loadObjects(connection, searchText, kind); }}>
+                <button type="button" key={kind} className={objectFilter === kind ? 'filter-chip active' : 'filter-chip'} onClick={() => { setObjectFilter(kind); void loadObjects(connection, searchText, kind); }}>
                   {{ all: 'Todos', procedure: 'SP', view: 'Vistas', function: 'Funciones' }[kind]}
                 </button>
               ))}
@@ -464,7 +624,7 @@ export default function App() {
               ) : objects.map((item) => {
                 const isActive = activeObject?.schemaName === item.schemaName && activeObject.objectName === item.objectName;
                 return (
-                  <button key={`${item.schemaName}.${item.objectName}`} className={isActive ? 'object-item active' : 'object-item'} onClick={() => void selectObject(item)}>
+                  <button type="button" key={`${item.schemaName}.${item.objectName}`} className={isActive ? 'object-item active' : 'object-item'} onClick={() => void selectObject(item)}>
                     <span className={`object-icon ${objectKindTone(item.typeDescription)}`}>{objectKindIcon(item.typeDescription)}</span>
                     <span className="object-copy"><strong>{item.objectName}</strong><small>{item.schemaName} · {objectKindLabel(item.typeDescription)}</small></span>
                     {isActive && <span className="active-dot" />}
@@ -478,7 +638,7 @@ export default function App() {
 
         <div className="sidebar-bottom">
           <div className="read-only-tag"><ShieldCheck size={14} /> Modo de solo lectura</div>
-          <button className="logout-button" onClick={logout}><LogOut size={15} /> Cerrar sesión</button>
+          <button type="button" className="logout-button" onClick={logout}><LogOut size={15} /> Cerrar sesión</button>
         </div>
           </>
         )}
@@ -494,7 +654,7 @@ export default function App() {
           </div>
         </header>
 
-        {notice && <div className={`toast ${notice.type}`}><span>{notice.type === 'success' ? <Check size={16} /> : notice.type === 'error' ? <AlertCircle size={16} /> : <Activity size={16} />}</span>{notice.message}<button onClick={() => setNotice(null)} aria-label="Cerrar"><X size={15} /></button></div>}
+        <ToastBanner notice={notice} onDismiss={() => setNotice(null)} />
 
         {!activeObject ? (
           <div className="welcome-area">
@@ -516,10 +676,10 @@ export default function App() {
               <div className="object-title-main"><div className="object-title-icon">{objectKindIcon(activeObject.typeDescription)}</div><div><div className="object-eyebrow">{objectKindLabel(activeObject.typeDescription).toUpperCase()} · {activeObject.schemaName}</div><h1>{activeObject.objectName}</h1><span>{activeObject.typeDescription} {activeObject.modifyDate ? `· Modificado ${new Date(activeObject.modifyDate).toLocaleString()}` : ''}</span></div></div>
               <div className="object-actions">
                 <label className="compat-select"><span>Parser</span><select value={compatibilityLevel} onChange={(event) => void changeCompatibility(Number(event.target.value))}>{COMPATIBILITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><ChevronDown size={13} /></label>
-                <button className="icon-button" onClick={() => void reanalyze()} disabled={analyzing} title="Volver a analizar" aria-label="Volver a analizar">{analyzing ? <span className="spinner dark" /> : <RefreshCw size={16} />}</button>
-                <button className="icon-button" onClick={() => void copyCode()} title="Copiar código" aria-label="Copiar código">{copied ? <Check size={16} /> : <Copy size={16} />}</button>
-                <button className="icon-button" onClick={downloadCode} title="Descargar SQL" aria-label="Descargar SQL"><ArrowDownToLine size={16} /></button>
-                <button className="icon-button" onClick={() => void toggleFullscreenView()} title={isViewFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'} aria-label={isViewFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'} aria-pressed={isViewFullscreen}>{isViewFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
+                <button type="button" className="icon-button" onClick={() => void reanalyze()} disabled={analyzing} title="Volver a analizar" aria-label="Volver a analizar">{analyzing ? <span className="spinner dark" /> : <RefreshCw size={16} />}</button>
+                <button type="button" className="icon-button" onClick={() => void copyCode()} title="Copiar código" aria-label="Copiar código">{copied ? <Check size={16} /> : <Copy size={16} />}</button>
+                <button type="button" className="icon-button" onClick={downloadCode} title="Descargar SQL" aria-label="Descargar SQL"><ArrowDownToLine size={16} /></button>
+                <button ref={fullscreenButtonRef} type="button" className="icon-button" onClick={() => void toggleFullscreenView()} title={isViewFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'} aria-label={isViewFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'} aria-pressed={isViewFullscreen}>{isViewFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
               </div>
             </div>
             <div className="analysis-summary">
@@ -530,17 +690,23 @@ export default function App() {
               <span><Database size={14} /> {analysis?.lineage.edges.length ?? '—'} relaciones de datos</span>
               <span><Layers3 size={14} /> {analysis?.parserVersion ?? `T-SQL ${compatibilityLevel}`}</span>
             </div>
-            <div className="content-tabs" role="tablist" aria-label="Vistas del objeto">
-              <button className={activeTab === 'code' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('code')} role="tab" aria-selected={activeTab === 'code'}><Code2 size={15} /> Código SQL</button>
-              <button className={activeTab === 'split' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('split')} role="tab" aria-selected={activeTab === 'split'}><Columns2 size={15} /> Código + Diagrama</button>
-              <button className={activeTab === 'diagram' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('diagram')} role="tab" aria-selected={activeTab === 'diagram'}><Workflow size={15} /> Diagrama <span>{analysis?.nodes.length ?? 0}</span></button>
-              <button className={activeTab === 'dependencies' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('dependencies')} role="tab" aria-selected={activeTab === 'dependencies'}><Network size={15} /> Dependencias <span>{analysis?.dependencies.length ?? 0}</span></button>
-              <button className={activeTab === 'dependency-map' ? 'content-tab active' : 'content-tab'} onClick={() => void openDependencyMap()} role="tab" aria-selected={activeTab === 'dependency-map'}><Layers3 size={15} /> Mapa recursivo</button>
-              <button className={activeTab === 'lineage' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('lineage')} role="tab" aria-selected={activeTab === 'lineage'}><Database size={15} /> Linaje <span>{analysis?.lineage.edges.length ?? 0}</span></button>
-            </div>
-            <div className="tab-panel">
+            <WorkspaceTabs
+              activeTab={activeTab}
+              counts={{
+                nodes: analysis?.nodes.length ?? 0,
+                dependencies: analysis?.dependencies.length ?? 0,
+                lineageEdges: analysis?.lineage.edges.length ?? 0,
+              }}
+              onSelectTab={handleSelectTab}
+            />
+            <div
+              className="tab-panel"
+              role="tabpanel"
+              id={workspacePanelId(activeTab)}
+              aria-labelledby={workspaceTabId(activeTab)}
+            >
               {loadingObject ? (
-                <div className="panel-loading"><span className="spinner dark" /> Recuperando definición SQL…</div>
+                <div className="panel-loading" role="status" aria-live="polite"><span className="spinner dark" aria-hidden="true" /> Recuperando definición SQL…</div>
               ) : activeTab === 'code' || activeTab === 'split' ? (
                 <div className={activeTab === 'split' ? 'split-workspace' : 'split-workspace single-pane'} ref={splitContainerRef}>
                   <div
@@ -551,6 +717,7 @@ export default function App() {
                   </div>
                   {activeTab === 'split' && (
                     <>
+                      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
                       <div
                         className="split-divider"
                         role="separator"
@@ -573,17 +740,31 @@ export default function App() {
                 flowPanel
               ) : activeTab === 'dependencies' ? (
                 <div className="dependencies-panel">
-                  <div className="dependency-intro"><div><h2>Objetos relacionados</h2><p>Referencias directas reconocidas durante el análisis estático del AST.</p></div><button className="secondary-action" onClick={() => void openDependencyMap()} disabled={exploringDependencies}>{exploringDependencies ? 'Explorando…' : 'Explorar recursivamente'} <Layers3 size={14} /></button></div>
+                  <div className="dependency-intro">
+                    <div><h2>Objetos relacionados</h2><p>Referencias directas reconocidas durante el análisis estático del AST.</p></div>
+                    <div className="dependency-intro-actions">
+                      <button type="button" className="secondary-action" onClick={() => void openDependencyMap()} disabled={exploringDependencies}>{exploringDependencies ? 'Explorando…' : 'Explorar recursivamente'} <Layers3 size={14} /></button>
+                      {exploringDependencies && (
+                        <button type="button" className="cancel-action" onClick={cancelDependencyExploration}>Cancelar</button>
+                      )}
+                    </div>
+                  </div>
                   {!analysis || analysis.dependencies.length === 0 ? <div className="empty-state"><Network size={28} /><strong>No se detectaron dependencias</strong><span>El análisis estático no encontró referencias reconocibles o el objeto no contiene dependencias directas.</span></div> : (
                     <div className="dependency-groups">
                       {[{ title: 'Tablas y vistas', items: groupedDependencies.tables, icon: <Table2 size={17} />, color: 'blue' }, { title: 'Procedimientos', items: groupedDependencies.procedures, icon: <Braces size={17} />, color: 'violet' }, { title: 'Funciones', items: groupedDependencies.functions, icon: <Code2 size={17} />, color: 'green' }].filter((group) => group.items.length > 0).map((group) => (
-                        <section className="dependency-group" key={group.title}><div className="dependency-group-title"><span className={`dependency-group-icon ${group.color}`}>{group.icon}</span><strong>{group.title}</strong><span>{group.items.length}</span></div>{group.items.map((item) => <button className="dependency-row" key={`${item.kind}-${item.name}-${item.line}`} onClick={() => jumpToLine(item.line)}><span>{item.name}</span><small>Línea {item.line}</small><ArrowLeftRight size={14} /></button>)}</section>
+                        <section className="dependency-group" key={group.title}><div className="dependency-group-title"><span className={`dependency-group-icon ${group.color}`}>{group.icon}</span><strong>{group.title}</strong><span>{group.items.length}</span></div>{group.items.map((item) => <button type="button" className="dependency-row" key={`${item.kind}-${item.name}-${item.line}`} onClick={() => jumpToLine(item.line)}><span>{item.name}</span><small>Línea {item.line}</small><ArrowLeftRight size={14} /></button>)}</section>
                       ))}
                     </div>
                   )}
                 </div>
               ) : activeTab === 'dependency-map' ? (
-                <DependencyGraphView graph={dependencyGraph} loading={exploringDependencies} theme={resolvedTheme} onEdgeSelect={jumpToLine} />
+                <DependencyGraphView
+                  graph={dependencyGraph}
+                  loading={exploringDependencies}
+                  theme={resolvedTheme}
+                  onEdgeSelect={jumpToLine}
+                  onCancel={cancelDependencyExploration}
+                />
               ) : (
                 <DataLineageView lineage={analysis?.lineage ?? null} theme={resolvedTheme} onLineSelect={jumpToLine} />
               )}

@@ -126,7 +126,8 @@ export interface AnalyzeResult {
   lineage: DataLineage;
 }
 
-export interface ApiError {
+export interface ApiErrorPayload {
   code?: string;
   message?: string;
+  error?: string;
 }
