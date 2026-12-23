@@ -1,0 +1,82 @@
+name: sql-code-intelligence-studio
+
+services:
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    depends_on:
+      api:
+        condition: service_started
+    expose:
+      - "8080"
+    networks:
+      - public-app
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    cap_drop:
+      - ALL
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      APP_ACCESS_TOKEN: ${APP_ACCESS_TOKEN:?Set APP_ACCESS_TOKEN in Dokploy environment}
+      SQL_ALLOWED_HOSTS: ${SQL_ALLOWED_HOSTS:?Set exact SQL_ALLOWED_HOSTS in Dokploy environment}
+      API_BIND_ADDRESS: ${API_BIND_ADDRESS:-0.0.0.0:8080}
+      CORS_ALLOWED_ORIGIN: ${CORS_ALLOWED_ORIGIN:-http://localhost:5173}
+      PARSER_BASE_URL: ${PARSER_BASE_URL:-http://parser:8081}
+      PARSER_TIMEOUT_SECONDS: ${PARSER_TIMEOUT_SECONDS:-30}
+      MAX_SQL_LENGTH: ${MAX_SQL_LENGTH:-1000000}
+      MAX_OBJECTS_PER_SEARCH: ${MAX_OBJECTS_PER_SEARCH:-150}
+      RUST_LOG: ${RUST_LOG:-info,tower_http=info}
+    depends_on:
+      parser:
+        condition: service_started
+    expose:
+      - "8080"
+    networks:
+      - public-app
+      - parser-internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+
+  parser:
+    build:
+      context: ./parser
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8081
+      DOTNET_EnableDiagnostics: "0"
+    expose:
+      - "8081"
+    networks:
+      - parser-internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+
+networks:
+  public-app:
+    driver: bridge
+  parser-internal:
+    driver: bridge
+    internal: true

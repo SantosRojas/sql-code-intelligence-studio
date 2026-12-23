@@ -1,0 +1,153 @@
+# API HTTP
+
+Base local: `http://localhost:8088` (Docker) o `http://localhost:8080` (API directa).
+
+Todas las rutas `/api/*` requieren:
+
+```http
+Authorization: Bearer <APP_ACCESS_TOKEN>
+```
+
+## GET `/health`
+
+No requiere token. Respuesta: `{ "status": "ok", "service": "sql-code-intelligence-api" }`.
+
+## GET `/api/auth/check`
+
+Valida el token. Respuesta: `{ "authenticated": true }`.
+
+## POST `/api/sql/test`
+
+```json
+{
+  "host": "10.0.0.15",
+  "port": 1433,
+  "database": "ERP",
+  "username": "sql_intelligence_reader",
+  "password": "secret",
+  "trustServerCertificate": false
+}
+```
+
+Devuelve estado, nombre de instancia, base de datos y versión. Nunca registra la contraseña.
+
+## POST `/api/sql/objects`
+
+Acepta los campos de conexión anteriores y:
+
+```json
+{
+  "search": "sp_Procesar",
+  "objectType": "procedure",
+  "take": 100
+}
+```
+
+`objectType`: `all`, `procedure`, `view` o `function`.
+
+## POST `/api/sql/object`
+
+Acepta conexión, `schemaName` y `objectName`. Devuelve la definición. Si el objeto usa `WITH ENCRYPTION` o el usuario carece de `VIEW DEFINITION`, la definición puede no estar disponible.
+
+## POST `/api/analyze`
+
+```json
+{
+  "sql": "CREATE PROCEDURE dbo.demo AS BEGIN IF 1 = 1 SELECT 1 ELSE SELECT 2 END",
+  "compatibilityLevel": 100
+}
+```
+
+Niveles disponibles: 100, 110, 120, 130, 140, 150, 160, 170, 180.
+
+Respuesta simplificada:
+
+```json
+{
+  "isValid": true,
+  "parserVersion": "TSql100Parser",
+  "diagnostics": [],
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "decision",
+      "title": "Condición IF",
+      "lineStart": 1,
+      "lineEnd": 1,
+      "snippet": "IF 1 = 1",
+      "isSynthetic": false
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "n1",
+      "target": "n2",
+      "label": "Sí",
+      "kind": "branch"
+    }
+  ],
+  "dependencies": [],
+  "notes": [],
+  "isFlowComplete": true
+}
+```
+
+`nodes[].kind` clasifica decisiones, ciclos, excepciones, consultas, escrituras, llamadas, transacciones, bloques, módulos, convergencias y sentencias genéricas. `isSynthetic` identifica puntos de control generados que no corresponden a una instrucción independiente en el texto fuente.
+
+`edges[].kind` puede ser `normal`, `branch`, `loop` o `exception`. El campo `label` describe la transición, por ejemplo `Sí`, `No`, `Repetir`, `CONTINUE`, `BREAK`, `TRY` o `CATCH`.
+
+`isFlowComplete` indica que el parseo fue válido, el grafo no se truncó y no quedaron transferencias de control reconocidas como no resueltas (por ejemplo, `GOTO`). No significa que se conozcan los resultados de condiciones ni qué sentencias fallarán en tiempo de ejecución. Las aristas `exception` representan fallos posibles, no certezas.
+
+## v0.3 — Linaje de datos en `/api/analyze`
+
+La respuesta de análisis incorpora `lineage`:
+
+```json
+{
+  "lineage": {
+    "nodes": [
+      { "id": "data:dbo.stage", "name": "dbo.Stage", "kind": "source", "line": 8 },
+      { "id": "data:dbo.fact", "name": "dbo.Fact", "kind": "target", "line": 6 }
+    ],
+    "edges": [
+      {
+        "id": "INSERT:data:dbo.stage->data:dbo.fact:6",
+        "source": "data:dbo.stage",
+        "target": "data:dbo.fact",
+        "operation": "INSERT",
+        "line": 6,
+        "confidence": "ast"
+      }
+    ],
+    "notes": [],
+    "isComplete": true
+  }
+}
+```
+
+Operaciones reconocidas para asociaciones origen-destino: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `SELECT INTO` y `CREATE VIEW`. Las relaciones se construyen a partir de referencias del AST; no representan filas transferidas ni caminos ejecutados. Las dependencias de funciones escalares solo se añaden al grafo recursivo cuando ScriptDom identifica una llamada cualificada por esquema. Un `SELECT` sin destino conserva las referencias como nodos, pero no inventa una arista hacia un destino. El linaje se marca como parcial cuando detecta SQL dinámico o llamadas `EXEC` cuyo efecto interno aún no se compone desde el procedimiento invocado.
+
+## POST `/api/sql/dependency-graph`
+
+Requiere los campos de conexión y el objeto raíz. Parámetros opcionales:
+
+```json
+{
+  "host": "10.0.0.15",
+  "port": 1433,
+  "database": "ERP",
+  "username": "sql_intelligence_reader",
+  "password": "secret",
+  "trustServerCertificate": false,
+  "schemaName": "dbo",
+  "objectName": "sp_ProcesarVenta",
+  "maxDepth": 3,
+  "maxNodes": 60,
+  "compatibilityLevel": 100
+}
+```
+
+Límites de seguridad: profundidad máxima 6 y máximo 150 nodos, incluso si el cliente solicita valores superiores. El valor por defecto es profundidad 3 y 60 nodos. El recorrido reutiliza una única conexión SQL por solicitud, resuelve objetos en la base actual y evita seguir referencias a otros servidores o bases de datos. Las tablas y sinónimos se representan como hojas; procedimientos, vistas y funciones con definición disponible pueden analizarse recursivamente. Las funciones escalares definidas por el usuario con nombre de esquema se incluyen cuando ScriptDom reconoce un `MultiPartIdentifierCallTarget`.
+
+Cada nodo expone `kind`, `depth` y `status` (`root`, `resolved`, `leaf`, `unresolved` o `external`). Cada arista incluye la clase de dependencia y la línea de origen. `truncated` indica si se alcanzó el límite de nodos. La API cancela el recorrido si supera 90 segundos y devuelve HTTP 504. Las referencias sin esquema se resuelven siguiendo el esquema predeterminado de la sesión y, después, `dbo`; si no se encuentra en esos esquemas, quedan como no resueltas. Esta regla aproxima la resolución habitual de nombres de SQL Server y evita escoger arbitrariamente objetos homónimos de otros esquemas.

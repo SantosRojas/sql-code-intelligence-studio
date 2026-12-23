@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Rust API
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        working-directory: backend
+        run: cargo test --all-targets
+      - name: Build release
+        working-directory: backend
+        run: cargo build --release
+
+  parser:
+    name: .NET T-SQL parser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        working-directory: parser
+        run: dotnet build SqlAnalyzer.csproj --configuration Release
+      - name: Parser and analysis tests
+        run: dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release
+
+  frontend:
+    name: React frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: web
+        run: npm install --no-audit --no-fund
+      - name: Type-check and build
+        working-directory: web
+        run: npm run build

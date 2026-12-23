@@ -1,0 +1,598 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import Editor from '@monaco-editor/react';
+import {
+  Activity, AlertCircle, ArrowDownToLine, ArrowLeftRight, Braces, Check, ChevronDown, ChevronsLeft,
+  CircleHelp, Code2, Columns2, Copy, Database, FileCode2, FileSearch, KeyRound, Layers3,
+  LockKeyhole, LogOut, Maximize2, Minimize2, Network, RefreshCw, Search, Server, Settings2,
+  ShieldCheck, Table2, Workflow, X,
+} from 'lucide-react';
+import FlowDiagram from './components/FlowDiagram';
+import DependencyGraphView from './components/DependencyGraphView';
+import DataLineageView from './components/DataLineageView';
+import ThemeToggle from './components/ThemeToggle';
+import {
+  analyzeSql, checkAccess, clearAccessToken, exploreDependencyGraph, getAccessToken, getObject,
+  searchObjects, setAccessToken, testConnection,
+} from './lib/api';
+import {
+  COMPATIBILITY_OPTIONS, compatibilityFromProductVersion, objectKindLabel, objectKindTone,
+} from './lib/sqlMetadata';
+import { useCodeFlowSync } from './hooks/useCodeFlowSync';
+import { useSidebarCollapsed } from './hooks/useSidebarCollapsed';
+import { useSplitRatio } from './hooks/useSplitRatio';
+import { useStudioTheme } from './hooks/useStudioTheme';
+import { useWorkspaceFullscreen } from './hooks/useWorkspaceFullscreen';
+import type {
+  AnalyzeResult, ConnectionTestResult, DependencyGraphResult, ObjectKind, SqlConnection,
+  SqlObjectDefinition, SqlObjectSummary,
+} from './lib/types';
+
+const initialConnection: SqlConnection = {
+  host: '', port: 1433, database: '', username: '', password: '', trustServerCertificate: false,
+};
+
+type TabKey = 'code' | 'split' | 'diagram' | 'dependencies' | 'dependency-map' | 'lineage';
+
+function objectKindIcon(type: string) {
+  if (type.includes('PROCEDURE')) return <Braces size={15} />;
+  if (type === 'VIEW') return <Table2 size={15} />;
+  if (type.includes('FUNCTION')) return <Code2 size={15} />;
+  return <FileCode2 size={15} />;
+}
+
+export default function App() {
+  const [accessToken, setToken] = useState(getAccessToken());
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [tokenInput, setTokenInput] = useState('');
+  const [connectionForm, setConnectionForm] = useState<SqlConnection>(initialConnection);
+  const [connection, setConnection] = useState<SqlConnection | null>(null);
+  const [connectionInfo, setConnectionInfo] = useState<ConnectionTestResult | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [objects, setObjects] = useState<SqlObjectSummary[]>([]);
+  const [searchText, setSearchText] = useState('');
+  const [objectFilter, setObjectFilter] = useState<ObjectKind>('all');
+  const [searching, setSearching] = useState(false);
+  const [activeObject, setActiveObject] = useState<SqlObjectDefinition | null>(null);
+  const [analysis, setAnalysis] = useState<AnalyzeResult | null>(null);
+  const [dependencyGraph, setDependencyGraph] = useState<DependencyGraphResult | null>(null);
+  const [exploringDependencies, setExploringDependencies] = useState(false);
+  const [compatibilityLevel, setCompatibilityLevel] = useState(100);
+  const [activeTab, setActiveTab] = useState<TabKey>('code');
+  const [loadingObject, setLoadingObject] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [showConnection, setShowConnection] = useState(true);
+  const analysisRequestRef = useRef(0);
+  const dependencyRequestRef = useRef(0);
+
+  const { themePreference, resolvedTheme, changeTheme } = useStudioTheme();
+  const {
+    splitRatio, splitContainerRef,
+    handleSplitterPointerDown, handleSplitterKeyDown, resetSplitRatio,
+  } = useSplitRatio();
+  const { sidebarCollapsed, setSidebarCollapsed } = useSidebarCollapsed();
+  const {
+    isViewFullscreen, workspaceRef, toggleFullscreenView, exitFullscreenView,
+  } = useWorkspaceFullscreen(Boolean(activeObject));
+  const ensureEditorTab = useCallback(() => {
+    setActiveTab((current) => (current === 'code' || current === 'split' ? current : 'code'));
+  }, []);
+  const editorVisible = (activeTab === 'code' || activeTab === 'split') && !loadingObject && Boolean(activeObject);
+  const {
+    selectedFlowNodeId, selectedFlowNode, flowRevealRequest,
+    handleEditorMount, jumpToLine, handleFlowNodeSelect, resetFlowSync,
+  } = useCodeFlowSync({ analysis, activeTab, editorVisible, ensureEditorTab });
+
+  useEffect(() => {
+    if (!accessToken) {
+      setAuthChecked(true);
+      return;
+    }
+    checkAccess()
+      .then(() => setAuthError(''))
+      .catch(() => {
+        clearAccessToken();
+        setToken('');
+        setAuthError('El token guardado ya no es válido. Ingresa el token configurado en el servidor.');
+      })
+      .finally(() => setAuthChecked(true));
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const updateConnectionField = <K extends keyof SqlConnection>(key: K, value: SqlConnection[K]) => {
+    setConnectionForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const unlock = async (event: FormEvent) => {
+    event.preventDefault();
+    const candidate = tokenInput.trim();
+    if (!candidate) return;
+    await setAccessTokenState(candidate);
+  };
+
+  const setAccessTokenState = async (candidate: string) => {
+    try {
+      setAccessToken(candidate);
+      await checkAccess();
+      setToken(candidate);
+      setAuthError('');
+    } catch (error) {
+      clearAccessToken();
+      setAuthError(error instanceof Error ? error.message : 'No se pudo validar el token.');
+      setToken('');
+    }
+  };
+
+  const connectToSql = async (event: FormEvent) => {
+    event.preventDefault();
+    analysisRequestRef.current += 1;
+    dependencyRequestRef.current += 1;
+    setExploringDependencies(false);
+    setLoadingObject(false);
+    setAnalyzing(false);
+    setConnection(null);
+    setConnectionInfo(null);
+    setObjects([]);
+    setActiveObject(null);
+    setAnalysis(null);
+    setDependencyGraph(null);
+    setConnecting(true);
+    setNotice(null);
+    try {
+      const result = await testConnection(connectionForm);
+      setConnection({ ...connectionForm });
+      setConnectionInfo(result);
+      const detectedLevel = compatibilityFromProductVersion(result.productVersion);
+      setCompatibilityLevel(detectedLevel);
+      setObjects([]);
+      setActiveObject(null);
+      setAnalysis(null);
+      setDependencyGraph(null);
+      setNotice({ type: 'success', message: `Conexión establecida con ${result.serverName || result.databaseName}.` });
+      setShowConnection(false);
+      await loadObjects({ ...connectionForm }, searchText, objectFilter);
+    } catch (error) {
+      setConnection(null);
+      setConnectionInfo(null);
+      setNotice({ type: 'error', message: error instanceof Error ? error.message : 'No se pudo conectar a SQL Server.' });
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const loadObjects = useCallback(async (
+    currentConnection: SqlConnection,
+    query: string,
+    kind: ObjectKind,
+  ) => {
+    setSearching(true);
+    try {
+      const found = await searchObjects(currentConnection, query, kind);
+      setObjects(found);
+    } catch (error) {
+      setNotice({ type: 'error', message: error instanceof Error ? error.message : 'No se pudieron buscar objetos.' });
+    } finally {
+      setSearching(false);
+    }
+  }, []);
+
+  const runSearch = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!connection) return;
+    await loadObjects(connection, searchText, objectFilter);
+  };
+
+  const selectObject = async (summary: SqlObjectSummary) => {
+    if (!connection) return;
+    const requestId = ++analysisRequestRef.current;
+    dependencyRequestRef.current += 1;
+    setExploringDependencies(false);
+    setLoadingObject(true);
+    setActiveTab((current) => (current === 'split' ? 'split' : 'code'));
+    resetFlowSync();
+    setActiveObject(null);
+    setAnalysis(null);
+    setDependencyGraph(null);
+    try {
+      const object = await getObject(connection, summary.schemaName, summary.objectName);
+      if (requestId !== analysisRequestRef.current) return;
+      setActiveObject(object);
+      setAnalyzing(true);
+      const result = await analyzeSql(object.definition, compatibilityLevel);
+      if (requestId === analysisRequestRef.current) setAnalysis(result);
+    } catch (error) {
+      if (requestId === analysisRequestRef.current) {
+        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'No se pudo recuperar o analizar el objeto.' });
+      }
+    } finally {
+      if (requestId === analysisRequestRef.current) {
+        setAnalyzing(false);
+        setLoadingObject(false);
+      }
+    }
+  };
+
+  const reanalyze = async () => {
+    if (!activeObject) return;
+    const requestId = ++analysisRequestRef.current;
+    setAnalyzing(true);
+    try {
+      const result = await analyzeSql(activeObject.definition, compatibilityLevel);
+      if (requestId === analysisRequestRef.current) {
+        setAnalysis(result);
+        setNotice({ type: result.isValid ? 'success' : 'info', message: result.isValid ? 'Análisis completado sin errores de sintaxis.' : 'El parser encontró advertencias o errores. Revisa el panel de diagnóstico.' });
+      }
+    } catch (error) {
+      if (requestId === analysisRequestRef.current) {
+        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'Falló el análisis T-SQL.' });
+      }
+    } finally {
+      if (requestId === analysisRequestRef.current) setAnalyzing(false);
+    }
+  };
+
+  const changeCompatibility = async (level: number) => {
+    setCompatibilityLevel(level);
+    const requestId = ++analysisRequestRef.current;
+    dependencyRequestRef.current += 1;
+    setExploringDependencies(false);
+    setDependencyGraph(null);
+    if (activeTab === 'dependency-map') setActiveTab('dependencies');
+    if (!activeObject) return;
+
+    setAnalysis(null);
+    setAnalyzing(true);
+    try {
+      const result = await analyzeSql(activeObject.definition, level);
+      if (requestId === analysisRequestRef.current) setAnalysis(result);
+    } catch (error) {
+      if (requestId === analysisRequestRef.current) {
+        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'Falló el análisis T-SQL.' });
+      }
+    } finally {
+      if (requestId === analysisRequestRef.current) setAnalyzing(false);
+    }
+  };
+
+  const openDependencyMap = async () => {
+    setActiveTab('dependency-map');
+    if (!connection || !activeObject || dependencyGraph || exploringDependencies) return;
+    const requestId = ++dependencyRequestRef.current;
+    const selectedConnection = { ...connection };
+    const selectedObject = { ...activeObject };
+    const selectedCompatibility = compatibilityLevel;
+    setExploringDependencies(true);
+    try {
+      const graph = await exploreDependencyGraph(
+        selectedConnection,
+        selectedObject.schemaName,
+        selectedObject.objectName,
+        3,
+        60,
+        selectedCompatibility,
+      );
+      if (requestId === dependencyRequestRef.current) setDependencyGraph(graph);
+    } catch (error) {
+      if (requestId === dependencyRequestRef.current) {
+        setNotice({ type: 'error', message: error instanceof Error ? error.message : 'No se pudo construir el mapa de dependencias.' });
+      }
+    } finally {
+      if (requestId === dependencyRequestRef.current) setExploringDependencies(false);
+    }
+  };
+
+  const logout = () => {
+    analysisRequestRef.current += 1;
+    dependencyRequestRef.current += 1;
+    setLoadingObject(false);
+    setAnalyzing(false);
+    setExploringDependencies(false);
+    clearAccessToken();
+    setToken('');
+    setConnection(null);
+    setConnectionInfo(null);
+    setObjects([]);
+    setActiveObject(null);
+    setAnalysis(null);
+    setDependencyGraph(null);
+    resetFlowSync();
+    if (isViewFullscreen) void exitFullscreenView();
+    setConnectionForm((current) => ({ ...current, password: '' }));
+  };
+
+  const copyCode = async () => {
+    if (!activeObject) return;
+    await navigator.clipboard.writeText(activeObject.definition);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  const downloadCode = () => {
+    if (!activeObject) return;
+    const blob = new Blob([activeObject.definition], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${activeObject.schemaName}.${activeObject.objectName}.sql`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const groupedDependencies = useMemo(() => {
+    const dependencies = analysis?.dependencies ?? [];
+    return {
+      tables: dependencies.filter((item) => item.kind === 'table-or-view'),
+      procedures: dependencies.filter((item) => item.kind === 'procedure'),
+      functions: dependencies.filter((item) => item.kind === 'function'),
+    };
+  }, [analysis]);
+
+  if (!authChecked) {
+    return <div className="boot-screen"><div className="brand-mark"><Database size={25} /></div><span>Iniciando SQL Intelligence Studio…</span></div>;
+  }
+
+  if (!accessToken) {
+    return (
+      <main className="login-screen">
+        <div className="login-theme"><ThemeToggle value={themePreference} onChange={changeTheme} /></div>
+        <div className="login-glow login-glow-a" /><div className="login-glow login-glow-b" />
+        <form className="login-card" onSubmit={unlock}>
+          <div className="brand-mark large"><Database size={27} /></div>
+          <div className="eyebrow">SQL CODE INTELLIGENCE</div>
+          <h1>Bienvenido al Studio</h1>
+          <p>Ingresa el token de acceso configurado en el despliegue para abrir el explorador SQL.</p>
+          <label className="field-label" htmlFor="access-token">Token de acceso</label>
+          <div className="input-with-icon"><KeyRound size={17} /><input id="access-token" type="password" autoComplete="current-password" value={tokenInput} onChange={(event) => setTokenInput(event.target.value)} placeholder="Token de APP_ACCESS_TOKEN" required /></div>
+          {authError && <div className="inline-error"><AlertCircle size={15} />{authError}</div>}
+          <button className="primary-button full" type="submit">Acceder al Studio <ArrowDownToLine size={16} /></button>
+          <div className="login-security"><ShieldCheck size={15} /> Token validado por el backend · Solo se conserva en esta sesión de pestaña</div>
+        </form>
+        <div className="login-footer">SQL Intelligence Studio <span>·</span> v0.3.0</div>
+      </main>
+    );
+  }
+
+  const editorPanel = activeObject ? (
+    <div className="editor-panel">
+      <div className="editor-toolbar">
+        <span><span className="file-dot" /> {activeObject.schemaName}.{activeObject.objectName}.sql</span>
+        <span className="editor-toolbar-meta">
+          {selectedFlowNode ? (
+            <>
+              <Workflow size={12} /> En foco: {selectedFlowNode.title} · L{selectedFlowNode.lineStart}
+              {selectedFlowNode.lineEnd > selectedFlowNode.lineStart ? `–${selectedFlowNode.lineEnd}` : ''}
+            </>
+          ) : 'Solo lectura · T-SQL'}
+        </span>
+      </div>
+      <Editor
+        height="100%"
+        language="sql"
+        theme={resolvedTheme === 'dark' ? 'studio-dark' : 'studio-light'}
+        value={activeObject.definition}
+        onMount={handleEditorMount}
+        options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, lineHeight: 21, fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace", wordWrap: 'on', scrollBeyondLastLine: false, automaticLayout: true, renderLineHighlight: 'all', contextmenu: true, folding: true, glyphMargin: false, smoothScrolling: true, padding: { top: 16, bottom: 20 }, stickyScroll: { enabled: true } }}
+      />
+      {analysis && analysis.diagnostics.length > 0 && (
+        <div className="diagnostics-panel">
+          <div className="diagnostics-heading"><AlertCircle size={15} /> Diagnósticos del parser ({analysis.diagnostics.length})</div>
+          {analysis.diagnostics.slice(0, 8).map((item, index) => (
+            <button key={`${item.number}-${index}`} onClick={() => jumpToLine(item.line)}><span>L{item.line}:{item.column}</span>{item.message}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  const flowPanel = (
+    <FlowDiagram
+      analysis={analysis}
+      theme={resolvedTheme}
+      selectedNodeId={selectedFlowNodeId}
+      revealRequest={flowRevealRequest}
+      onNodeSelect={handleFlowNodeSelect}
+    />
+  );
+
+  return (
+    <div className={sidebarCollapsed ? 'app-shell sidebar-collapsed' : 'app-shell'}>
+      <aside className={sidebarCollapsed ? 'sidebar sidebar-rail' : 'sidebar'} aria-label="Panel de conexión y explorador">
+        {sidebarCollapsed ? (
+          <>
+            <button className="rail-brand" type="button" onClick={() => setSidebarCollapsed(false)} title="Expandir panel lateral" aria-label="Expandir panel lateral"><Database size={19} /></button>
+            <button className="rail-button" type="button" onClick={() => { setSidebarCollapsed(false); setShowConnection(true); }} title="Conexión SQL" aria-label="Abrir conexión SQL"><Server size={17} /></button>
+            {connectionInfo && <span className="rail-status" title={`Conectado a ${connectionInfo.databaseName}`} aria-label="Sesión SQL activa"><span /></span>}
+            <button className="rail-button" type="button" onClick={() => setSidebarCollapsed(false)} title="Explorador de objetos" aria-label="Expandir explorador de objetos"><Search size={17} /></button>
+            <div className="rail-spacer" />
+            <button className="rail-button" type="button" onClick={logout} title="Cerrar sesión" aria-label="Cerrar sesión"><LogOut size={17} /></button>
+          </>
+        ) : (
+          <>
+        <div className="sidebar-brand">
+          <div className="brand-mark"><Database size={21} /></div>
+          <div><strong>SQL Intelligence</strong><span>STUDIO</span></div>
+          <button className="sidebar-collapse" type="button" onClick={() => setSidebarCollapsed(true)} title="Colapsar panel lateral" aria-label="Colapsar panel lateral"><ChevronsLeft size={16} /></button>
+        </div>
+
+        <div className="sidebar-section-label">CONEXIÓN</div>
+        {connectionInfo && !showConnection ? (
+          <div className="connected-card">
+            <div className="connected-indicator"><span /> Conectado</div>
+            <strong>{connectionInfo.serverName || connection?.host}</strong>
+            <span>{connectionInfo.databaseName}</span>
+            <button className="subtle-button" onClick={() => setShowConnection(true)}><Settings2 size={14} /> Configurar conexión</button>
+          </div>
+        ) : (
+          <form className="connection-form" onSubmit={connectToSql}>
+            <label>Servidor o IP<input value={connectionForm.host} onChange={(event) => updateConnectionField('host', event.target.value)} placeholder="172.0.1.156" required /></label>
+            <div className="field-row">
+              <label>Puerto<input type="number" min={1} max={65535} value={connectionForm.port} onChange={(event) => updateConnectionField('port', Number(event.target.value))} required /></label>
+              <label>Base de datos<input value={connectionForm.database} onChange={(event) => updateConnectionField('database', event.target.value)} placeholder="MiBase" required /></label>
+            </div>
+            <label>Usuario SQL<input value={connectionForm.username} onChange={(event) => updateConnectionField('username', event.target.value)} placeholder="usuario_lectura" autoComplete="username" required /></label>
+            <label>Contraseña<input type="password" value={connectionForm.password} onChange={(event) => updateConnectionField('password', event.target.value)} placeholder="••••••••••" autoComplete="current-password" required /></label>
+            <label className="checkbox-label"><input type="checkbox" checked={connectionForm.trustServerCertificate} onChange={(event) => updateConnectionField('trustServerCertificate', event.target.checked)} /><span>Omitir validación del certificado TLS (riesgoso)</span></label>
+            <div className="security-hint"><LockKeyhole size={13} /> Credenciales en memoria durante esta sesión; nunca se guardan en el servidor.</div>
+            <button className="primary-button full" type="submit" disabled={connecting}>{connecting ? <><span className="spinner" /> Conectando…</> : <><Server size={15} /> Conectar a SQL Server</>}</button>
+          </form>
+        )}
+
+        <div className="sidebar-divider" />
+        <div className="object-heading"><div className="sidebar-section-label">EXPLORADOR DE OBJETOS</div><span className="count-pill">{objects.length}</span></div>
+        {connection && (
+          <>
+            <form className="object-search" onSubmit={runSearch}>
+              <Search size={15} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Buscar por nombre…" /><button type="submit" aria-label="Buscar" disabled={searching}><Search size={14} /></button>
+            </form>
+            <div className="filter-row">
+              {(['all', 'procedure', 'view', 'function'] as ObjectKind[]).map((kind) => (
+                <button key={kind} className={objectFilter === kind ? 'filter-chip active' : 'filter-chip'} onClick={() => { setObjectFilter(kind); void loadObjects(connection, searchText, kind); }}>
+                  {{ all: 'Todos', procedure: 'SP', view: 'Vistas', function: 'Funciones' }[kind]}
+                </button>
+              ))}
+            </div>
+            <div className="object-list">
+              {searching ? <div className="list-message"><span className="spinner dark" /> Buscando objetos…</div> : objects.length === 0 ? (
+                <div className="list-message">No hay objetos para mostrar. Prueba otra búsqueda.</div>
+              ) : objects.map((item) => {
+                const isActive = activeObject?.schemaName === item.schemaName && activeObject.objectName === item.objectName;
+                return (
+                  <button key={`${item.schemaName}.${item.objectName}`} className={isActive ? 'object-item active' : 'object-item'} onClick={() => void selectObject(item)}>
+                    <span className={`object-icon ${objectKindTone(item.typeDescription)}`}>{objectKindIcon(item.typeDescription)}</span>
+                    <span className="object-copy"><strong>{item.objectName}</strong><small>{item.schemaName} · {objectKindLabel(item.typeDescription)}</small></span>
+                    {isActive && <span className="active-dot" />}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+        {!connection && <div className="explorer-empty"><FileSearch size={19} /><span>Conecta una base de datos para explorar sus procedimientos, vistas y funciones.</span></div>}
+
+        <div className="sidebar-bottom">
+          <div className="read-only-tag"><ShieldCheck size={14} /> Modo de solo lectura</div>
+          <button className="logout-button" onClick={logout}><LogOut size={15} /> Cerrar sesión</button>
+        </div>
+          </>
+        )}
+      </aside>
+
+      <main className="workspace">
+        <header className="topbar">
+          <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{activeObject ? `${activeObject.schemaName}.${activeObject.objectName}` : 'Explorador SQL'}</strong></div>
+          <div className="topbar-right">
+            <div className="security-status"><ShieldCheck size={15} /> Solo lectura</div>
+            <ThemeToggle value={themePreference} onChange={changeTheme} />
+            <div className="user-avatar">SQL</div>
+          </div>
+        </header>
+
+        {notice && <div className={`toast ${notice.type}`}><span>{notice.type === 'success' ? <Check size={16} /> : notice.type === 'error' ? <AlertCircle size={16} /> : <Activity size={16} />}</span>{notice.message}<button onClick={() => setNotice(null)} aria-label="Cerrar"><X size={15} /></button></div>}
+
+        {!activeObject ? (
+          <div className="welcome-area">
+            <div className="welcome-kicker"><span className="pulse-dot" /> SQL SERVER · T-SQL ANALYSIS</div>
+            <h1>Comprende tu código SQL.<br /><em>Visualiza lo que sucede.</em></h1>
+            <p>Explora procedimientos almacenados, vistas y funciones. Lee sus definiciones con sintaxis resaltada y transforma su estructura en un diagrama navegable.</p>
+            <div className="welcome-actions"><div><Database size={18} /><span>{connectionInfo ? `Conectado a ${connectionInfo.databaseName}` : 'Conecta una base de datos desde el panel izquierdo'}</span></div><div><ShieldCheck size={18} /><span>Las definiciones se consultan sin ejecutar los objetos</span></div></div>
+            <div className="feature-grid">
+              <div className="feature-card"><div className="feature-icon blue"><Code2 size={20} /></div><strong>Editor SQL</strong><span>Lectura cómoda, resaltado de sintaxis, navegación por líneas y descarga del código.</span></div>
+              <div className="feature-card"><div className="feature-icon violet"><Workflow size={20} /></div><strong>Flujo de control</strong><span>Ramas Sí/No, ciclos WHILE, rutas TRY/CATCH, transacciones y terminaciones.</span></div>
+              <div className="feature-card"><div className="feature-icon green"><Network size={20} /></div><strong>Dependencias</strong><span>Reconocimiento estático de tablas, vistas y referencias a otros objetos.</span></div>
+              <div className="feature-card"><div className="feature-icon amber"><Columns2 size={20} /></div><strong>Vista compartida</strong><span>Código y diagrama lado a lado con selección sincronizada, sidebar colapsable y pantalla completa por vista.</span></div>
+            </div>
+            <div className="compatibility-note"><CircleHelp size={15} /><span>Para SQL Server 2008 / 2008 R2 se selecciona automáticamente el parser T-SQL 100 cuando se detecta la versión.</span></div>
+          </div>
+        ) : (
+          <div ref={workspaceRef} className={isViewFullscreen ? 'object-workspace fullscreen-view' : 'object-workspace'}>
+            <div className="object-titlebar">
+              <div className="object-title-main"><div className="object-title-icon">{objectKindIcon(activeObject.typeDescription)}</div><div><div className="object-eyebrow">{objectKindLabel(activeObject.typeDescription).toUpperCase()} · {activeObject.schemaName}</div><h1>{activeObject.objectName}</h1><span>{activeObject.typeDescription} {activeObject.modifyDate ? `· Modificado ${new Date(activeObject.modifyDate).toLocaleString()}` : ''}</span></div></div>
+              <div className="object-actions">
+                <label className="compat-select"><span>Parser</span><select value={compatibilityLevel} onChange={(event) => void changeCompatibility(Number(event.target.value))}>{COMPATIBILITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><ChevronDown size={13} /></label>
+                <button className="icon-button" onClick={() => void reanalyze()} disabled={analyzing} title="Volver a analizar" aria-label="Volver a analizar">{analyzing ? <span className="spinner dark" /> : <RefreshCw size={16} />}</button>
+                <button className="icon-button" onClick={() => void copyCode()} title="Copiar código" aria-label="Copiar código">{copied ? <Check size={16} /> : <Copy size={16} />}</button>
+                <button className="icon-button" onClick={downloadCode} title="Descargar SQL" aria-label="Descargar SQL"><ArrowDownToLine size={16} /></button>
+                <button className="icon-button" onClick={() => void toggleFullscreenView()} title={isViewFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'} aria-label={isViewFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'} aria-pressed={isViewFullscreen}>{isViewFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
+              </div>
+            </div>
+            <div className="analysis-summary">
+              <div><span className={`summary-status ${analysis?.isValid ? 'valid' : 'warning'}`} />{analyzing ? 'Analizando T-SQL…' : analysis ? (analysis.isValid ? 'Sintaxis analizada' : 'Análisis con diagnósticos') : 'Código recuperado'}</div>
+              <span><Braces size={14} /> {analysis?.nodes.length ?? '—'} nodos</span>
+              <span><Workflow size={14} /> {analysis?.edges.length ?? '—'} conexiones</span>
+              <span><Network size={14} /> {analysis?.dependencies.length ?? '—'} dependencias</span>
+              <span><Database size={14} /> {analysis?.lineage.edges.length ?? '—'} relaciones de datos</span>
+              <span><Layers3 size={14} /> {analysis?.parserVersion ?? `T-SQL ${compatibilityLevel}`}</span>
+            </div>
+            <div className="content-tabs" role="tablist" aria-label="Vistas del objeto">
+              <button className={activeTab === 'code' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('code')} role="tab" aria-selected={activeTab === 'code'}><Code2 size={15} /> Código SQL</button>
+              <button className={activeTab === 'split' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('split')} role="tab" aria-selected={activeTab === 'split'}><Columns2 size={15} /> Código + Diagrama</button>
+              <button className={activeTab === 'diagram' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('diagram')} role="tab" aria-selected={activeTab === 'diagram'}><Workflow size={15} /> Diagrama <span>{analysis?.nodes.length ?? 0}</span></button>
+              <button className={activeTab === 'dependencies' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('dependencies')} role="tab" aria-selected={activeTab === 'dependencies'}><Network size={15} /> Dependencias <span>{analysis?.dependencies.length ?? 0}</span></button>
+              <button className={activeTab === 'dependency-map' ? 'content-tab active' : 'content-tab'} onClick={() => void openDependencyMap()} role="tab" aria-selected={activeTab === 'dependency-map'}><Layers3 size={15} /> Mapa recursivo</button>
+              <button className={activeTab === 'lineage' ? 'content-tab active' : 'content-tab'} onClick={() => setActiveTab('lineage')} role="tab" aria-selected={activeTab === 'lineage'}><Database size={15} /> Linaje <span>{analysis?.lineage.edges.length ?? 0}</span></button>
+            </div>
+            <div className="tab-panel">
+              {loadingObject ? (
+                <div className="panel-loading"><span className="spinner dark" /> Recuperando definición SQL…</div>
+              ) : activeTab === 'code' || activeTab === 'split' ? (
+                <div className={activeTab === 'split' ? 'split-workspace' : 'split-workspace single-pane'} ref={splitContainerRef}>
+                  <div
+                    className="split-pane split-pane-code"
+                    style={activeTab === 'split' ? { flexBasis: `${splitRatio}%` } : undefined}
+                  >
+                    {editorPanel}
+                  </div>
+                  {activeTab === 'split' && (
+                    <>
+                      <div
+                        className="split-divider"
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label="Ajustar ancho entre código y diagrama"
+                        aria-valuemin={28}
+                        aria-valuemax={72}
+                        aria-valuenow={Math.round(splitRatio)}
+                        tabIndex={0}
+                        title="Arrastra para ajustar el ancho · doble clic para restablecer"
+                        onPointerDown={handleSplitterPointerDown}
+                        onKeyDown={handleSplitterKeyDown}
+                        onDoubleClick={resetSplitRatio}
+                      />
+                      <div className="split-pane split-pane-diagram">{flowPanel}</div>
+                    </>
+                  )}
+                </div>
+              ) : activeTab === 'diagram' ? (
+                flowPanel
+              ) : activeTab === 'dependencies' ? (
+                <div className="dependencies-panel">
+                  <div className="dependency-intro"><div><h2>Objetos relacionados</h2><p>Referencias directas reconocidas durante el análisis estático del AST.</p></div><button className="secondary-action" onClick={() => void openDependencyMap()} disabled={exploringDependencies}>{exploringDependencies ? 'Explorando…' : 'Explorar recursivamente'} <Layers3 size={14} /></button></div>
+                  {!analysis || analysis.dependencies.length === 0 ? <div className="empty-state"><Network size={28} /><strong>No se detectaron dependencias</strong><span>El análisis estático no encontró referencias reconocibles o el objeto no contiene dependencias directas.</span></div> : (
+                    <div className="dependency-groups">
+                      {[{ title: 'Tablas y vistas', items: groupedDependencies.tables, icon: <Table2 size={17} />, color: 'blue' }, { title: 'Procedimientos', items: groupedDependencies.procedures, icon: <Braces size={17} />, color: 'violet' }, { title: 'Funciones', items: groupedDependencies.functions, icon: <Code2 size={17} />, color: 'green' }].filter((group) => group.items.length > 0).map((group) => (
+                        <section className="dependency-group" key={group.title}><div className="dependency-group-title"><span className={`dependency-group-icon ${group.color}`}>{group.icon}</span><strong>{group.title}</strong><span>{group.items.length}</span></div>{group.items.map((item) => <button className="dependency-row" key={`${item.kind}-${item.name}-${item.line}`} onClick={() => jumpToLine(item.line)}><span>{item.name}</span><small>Línea {item.line}</small><ArrowLeftRight size={14} /></button>)}</section>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : activeTab === 'dependency-map' ? (
+                <DependencyGraphView graph={dependencyGraph} loading={exploringDependencies} theme={resolvedTheme} onEdgeSelect={jumpToLine} />
+              ) : (
+                <DataLineageView lineage={analysis?.lineage ?? null} theme={resolvedTheme} onLineSelect={jumpToLine} />
+              )}
+            </div>
+            {analysis?.notes && analysis.notes.length > 0 && <div className="analysis-footnotes"><CircleHelp size={14} /><span>{analysis.isFlowComplete ? analysis.notes[0] : `Flujo parcial. ${analysis.notes.find((note) => /trunc|límite|GOTO|inalcanzable|anidamiento|parser encontró/i.test(note)) ?? analysis.notes[0]}`}</span></div>}
+          </div>
+        )}
+        <footer className="statusbar"><span><span className="status-light" /> {connectionInfo ? 'Sesión SQL activa' : 'Sin conexión SQL'}</span><span>SQL Intelligence Studio <b>0.3.0</b></span></footer>
+      </main>
+    </div>
+  );
+}

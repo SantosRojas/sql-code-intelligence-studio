@@ -1,0 +1,29 @@
+import { defineConfig } from 'vitest/config';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.test.{ts,tsx}'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'lcov'],
+      include: [
+        'src/lib/flowSync.ts',
+        'src/lib/preferences.ts',
+        'src/lib/sqlMetadata.ts',
+        'src/lib/theme.ts',
+        'src/hooks/**/*.ts',
+        'src/components/ThemeToggle.tsx',
+      ],
+      exclude: ['src/**/*.test.{ts,tsx}'],
+      thresholds: {
+        statements: 85,
+        branches: 85,
+        functions: 85,
+        lines: 85,
+      },
+    },
+  },
+});
