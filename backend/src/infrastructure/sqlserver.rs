@@ -8,13 +8,14 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use crate::{
     application::error::AppError,
     http::dto::{
-    ConnectionTestResponse, GetObjectRequest, SearchObjectsRequest, SqlConnectionRequest,
+        ConnectionTestResponse, GetObjectRequest, SearchObjectsRequest, SqlConnectionRequest,
         SqlObjectDefinition, SqlObjectSummary,
     },
 };
 
 const CONNECT_MESSAGE: &str = "No se pudo establecer la conexión. Revisa el host permitido, puerto, TLS, credenciales y permisos.";
-const SEARCH_MESSAGE: &str = "No se pudieron consultar los objetos. Revisa la conexión y los permisos VIEW DEFINITION.";
+const SEARCH_MESSAGE: &str =
+    "No se pudieron consultar los objetos. Revisa la conexión y los permisos VIEW DEFINITION.";
 const OBJECT_MESSAGE: &str = "No se pudo recuperar la definición. Verifica VIEW DEFINITION y que el objeto tenga definición T-SQL (no CLR ni WITH ENCRYPTION).";
 const SQL_TIMEOUT_MESSAGE: &str = "La operación SQL superó el tiempo de espera.";
 const MAX_SECRET_LENGTH: usize = 256;
@@ -23,6 +24,7 @@ const MAX_IDENTIFIER_LENGTH: usize = 128;
 
 type SqlClient = Client<Compat<TcpStream>>;
 
+#[derive(Debug)]
 struct ConnectionSettings<'a> {
     host: &'a str,
     port: u16,
@@ -40,13 +42,22 @@ impl<'a> TryFrom<&'a SqlConnectionRequest> for ConnectionSettings<'a> {
         let database = value.database.trim();
         let username = value.username.trim();
         if host.is_empty() {
-            return Err(AppError::invalid("INVALID_INPUT", "El servidor SQL es obligatorio."));
+            return Err(AppError::invalid(
+                "INVALID_INPUT",
+                "El servidor SQL es obligatorio.",
+            ));
         }
         if database.is_empty() {
-            return Err(AppError::invalid("INVALID_INPUT", "La base de datos es obligatoria."));
+            return Err(AppError::invalid(
+                "INVALID_INPUT",
+                "La base de datos es obligatoria.",
+            ));
         }
         if username.is_empty() {
-            return Err(AppError::invalid("INVALID_INPUT", "El usuario SQL es obligatorio."));
+            return Err(AppError::invalid(
+                "INVALID_INPUT",
+                "El usuario SQL es obligatorio.",
+            ));
         }
         if host.chars().any(char::is_whitespace) || host.contains('/') || host.contains('\\') {
             return Err(AppError::invalid(
@@ -55,16 +66,28 @@ impl<'a> TryFrom<&'a SqlConnectionRequest> for ConnectionSettings<'a> {
             ));
         }
         if value.password.is_empty() {
-            return Err(AppError::invalid("INVALID_INPUT", "La contraseña es obligatoria."));
+            return Err(AppError::invalid(
+                "INVALID_INPUT",
+                "La contraseña es obligatoria.",
+            ));
         }
         if value.password.len() > MAX_SECRET_LENGTH {
-            return Err(AppError::invalid("INVALID_INPUT", "La contraseña supera la longitud permitida."));
+            return Err(AppError::invalid(
+                "INVALID_INPUT",
+                "La contraseña supera la longitud permitida.",
+            ));
         }
         if value.port == 0 {
-            return Err(AppError::invalid("INVALID_INPUT", "El puerto SQL debe estar entre 1 y 65535."));
+            return Err(AppError::invalid(
+                "INVALID_INPUT",
+                "El puerto SQL debe estar entre 1 y 65535.",
+            ));
         }
         if host.len() > 255 || database.len() > 128 || username.len() > 128 {
-            return Err(AppError::invalid("INVALID_INPUT", "Uno de los campos de conexión supera la longitud permitida."));
+            return Err(AppError::invalid(
+                "INVALID_INPUT",
+                "Uno de los campos de conexión supera la longitud permitida.",
+            ));
         }
 
         Ok(Self {
@@ -78,22 +101,42 @@ impl<'a> TryFrom<&'a SqlConnectionRequest> for ConnectionSettings<'a> {
     }
 }
 
-fn validate_allowed_host(host: &str, allowed_hosts: &[String]) -> Result<(), AppError> {
+/// Validates target host and port against `SQL_ALLOWED_HOSTS`.
+/// Supports exact bare hosts (`sql01.internal`, `192.0.2.10`) for backwards compatibility
+/// and explicit host:port restrictions (`sql01.internal:1433`, `[::1]:1433`).
+pub fn validate_allowed_target(
+    host: &str,
+    port: u16,
+    allowed_hosts: &[String],
+) -> Result<(), AppError> {
     let normalized = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    if allowed_hosts.iter().any(|allowed| allowed == &normalized) {
+    let host_port = if normalized.contains(':') && !normalized.starts_with('[') {
+        format!("[{normalized}]:{port}")
+    } else {
+        format!("{normalized}:{port}")
+    };
+
+    let matched = allowed_hosts
+        .iter()
+        .any(|allowed| allowed == &normalized || allowed == &host_port);
+
+    if matched {
         Ok(())
     } else {
         Err(AppError::host_not_allowed())
     }
 }
 
-fn require_identifier(value: &str, empty_message: &'static str) -> Result<String, AppError> {
+pub fn require_identifier(value: &str, empty_message: &'static str) -> Result<String, AppError> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(AppError::invalid("INVALID_INPUT", empty_message));
     }
     if trimmed.len() > MAX_IDENTIFIER_LENGTH || trimmed.chars().any(char::is_control) {
-        return Err(AppError::invalid("INVALID_INPUT", "El nombre de esquema u objeto no es válido."));
+        return Err(AppError::invalid(
+            "INVALID_INPUT",
+            "El nombre de esquema u objeto no es válido.",
+        ));
     }
     Ok(trimmed.to_owned())
 }
@@ -106,9 +149,12 @@ fn sql_failed(message: &'static str, detail: impl ToString) -> AppError {
     AppError::upstream("SQL_UNAVAILABLE", message, detail)
 }
 
-async fn connect(connection: &SqlConnectionRequest, allowed_hosts: &[String]) -> Result<SqlClient, AppError> {
+async fn connect(
+    connection: &SqlConnectionRequest,
+    allowed_hosts: &[String],
+) -> Result<SqlClient, AppError> {
     let settings = ConnectionSettings::try_from(connection)?;
-    validate_allowed_host(settings.host, allowed_hosts)?;
+    validate_allowed_target(settings.host, settings.port, allowed_hosts)?;
     let mut config = Config::new();
     config.host(settings.host);
     config.port(settings.port);
@@ -125,21 +171,35 @@ async fn connect(connection: &SqlConnectionRequest, allowed_hosts: &[String]) ->
         config.trust_cert();
     }
 
-    let tcp = match timeout(Duration::from_secs(10), TcpStream::connect(config.get_addr())).await {
+    let tcp = match timeout(
+        Duration::from_secs(10),
+        TcpStream::connect(config.get_addr()),
+    )
+    .await
+    {
         Err(_) => return Err(sql_timeout("tcp-connect")),
         Ok(Err(error)) => return Err(sql_failed(CONNECT_MESSAGE, error)),
         Ok(Ok(tcp)) => tcp,
     };
-    tcp.set_nodelay(true).map_err(|error| sql_failed(CONNECT_MESSAGE, error))?;
+    tcp.set_nodelay(true)
+        .map_err(|error| sql_failed(CONNECT_MESSAGE, error))?;
 
-    match timeout(Duration::from_secs(15), Client::connect(config, tcp.compat_write())).await {
+    match timeout(
+        Duration::from_secs(15),
+        Client::connect(config, tcp.compat_write()),
+    )
+    .await
+    {
         Err(_) => Err(sql_timeout("sql-login")),
         Ok(Err(error)) => Err(sql_failed(CONNECT_MESSAGE, error)),
         Ok(Ok(client)) => Ok(client),
     }
 }
 
-pub async fn test_connection(request: &SqlConnectionRequest, allowed_hosts: &[String]) -> Result<ConnectionTestResponse, AppError> {
+pub async fn test_connection(
+    request: &SqlConnectionRequest,
+    allowed_hosts: &[String],
+) -> Result<ConnectionTestResponse, AppError> {
     let mut client = connect(request, allowed_hosts).await?;
     let rows = match timeout(Duration::from_secs(10), async {
         client
@@ -158,7 +218,9 @@ pub async fn test_connection(request: &SqlConnectionRequest, allowed_hosts: &[St
         Ok(Ok(rows)) => rows,
     };
 
-    let row = rows.first().ok_or_else(|| sql_failed(CONNECT_MESSAGE, "SQL Server returned no connection row"))?;
+    let row = rows
+        .first()
+        .ok_or_else(|| sql_failed(CONNECT_MESSAGE, "SQL Server returned no connection row"))?;
     Ok(ConnectionTestResponse {
         connected: true,
         server_name: string_column(row, 0),
@@ -167,15 +229,24 @@ pub async fn test_connection(request: &SqlConnectionRequest, allowed_hosts: &[St
     })
 }
 
-pub async fn search_objects(request: &SearchObjectsRequest, max_take: i32, allowed_hosts: &[String]) -> Result<Vec<SqlObjectSummary>, AppError> {
-    let mut client = connect(&request.connection, allowed_hosts).await?;
+pub async fn search_objects(
+    request: &SearchObjectsRequest,
+    max_take: i32,
+    allowed_hosts: &[String],
+) -> Result<Vec<SqlObjectSummary>, AppError> {
+    // Validate request parameters BEFORE opening a SQL connection.
     let take = request.take.unwrap_or(100).clamp(1, max_take);
     let search = request.search.trim();
     if search.len() > MAX_SEARCH_LENGTH {
-        return Err(AppError::invalid("INVALID_INPUT", "El texto de búsqueda supera la longitud permitida."));
+        return Err(AppError::invalid(
+            "INVALID_INPUT",
+            "El texto de búsqueda supera la longitud permitida.",
+        ));
     }
     let search = search.to_owned();
     let object_type = normalize_object_type(&request.object_type)?;
+
+    let mut client = connect(&request.connection, allowed_hosts).await?;
 
     // Static SQL only. User-provided values are always passed as TDS parameters.
     // sys.objects/sys.schemas/sys.sql_modules exist on SQL Server 2005+ (including 2008/R2).
@@ -211,18 +282,32 @@ pub async fn search_objects(request: &SearchObjectsRequest, max_take: i32, allow
         Ok(Ok(rows)) => rows,
     };
 
-    Ok(rows.iter().map(|row| SqlObjectSummary {
-        schema_name: string_column(row, 0),
-        object_name: string_column(row, 1),
-        object_type: string_column(row, 2),
-        type_description: string_column(row, 3),
-    }).collect())
+    Ok(rows
+        .iter()
+        .map(|row| SqlObjectSummary {
+            schema_name: string_column(row, 0),
+            object_name: string_column(row, 1),
+            object_type: string_column(row, 2),
+            type_description: string_column(row, 3),
+        })
+        .collect())
 }
 
-pub async fn get_object(request: &GetObjectRequest, allowed_hosts: &[String]) -> Result<SqlObjectDefinition, AppError> {
+pub async fn get_object(
+    request: &GetObjectRequest,
+    allowed_hosts: &[String],
+) -> Result<SqlObjectDefinition, AppError> {
+    // Validate identifiers BEFORE opening a SQL connection.
+    let schema = require_identifier(
+        &request.schema_name,
+        "El esquema y el nombre del objeto son obligatorios.",
+    )?;
+    let name = require_identifier(
+        &request.object_name,
+        "El esquema y el nombre del objeto son obligatorios.",
+    )?;
+
     let mut client = connect(&request.connection, allowed_hosts).await?;
-    let schema = require_identifier(&request.schema_name, "El esquema y el nombre del objeto son obligatorios.")?;
-    let name = require_identifier(&request.object_name, "El esquema y el nombre del objeto son obligatorios.")?;
 
     let sql = r#"
         SELECT TOP 1
@@ -280,70 +365,15 @@ pub async fn get_object(request: &GetObjectRequest, allowed_hosts: &[String]) ->
 fn normalize_object_type(value: &str) -> Result<String, AppError> {
     match value.to_ascii_lowercase().as_str() {
         "all" | "procedure" | "view" | "function" => Ok(value.to_ascii_lowercase()),
-        _ => Err(AppError::invalid("INVALID_INPUT", "Tipo de objeto no válido.")),
+        _ => Err(AppError::invalid(
+            "INVALID_INPUT",
+            "Tipo de objeto no válido.",
+        )),
     }
 }
 
 fn string_column(row: &Row, index: usize) -> String {
     row.get::<&str, _>(index).unwrap_or("").to_string()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{ConnectionSettings, normalize_object_type, require_identifier, validate_allowed_host};
-    use crate::http::dto::SqlConnectionRequest;
-
-    fn connection(password: &str) -> SqlConnectionRequest {
-        SqlConnectionRequest {
-            host: "sql01.internal".into(),
-            port: 1433,
-            database: "ERP".into(),
-            username: "reader".into(),
-            password: password.into(),
-            trust_server_certificate: false,
-        }
-    }
-
-    #[test]
-    fn allows_only_exact_hosts_case_insensitively() {
-        let allowed = vec!["sql01.internal".to_string(), "172.0.1.156".to_string()];
-        assert!(validate_allowed_host("SQL01.INTERNAL.", &allowed).is_ok());
-        assert!(validate_allowed_host("172.0.1.156", &allowed).is_ok());
-        let denied = validate_allowed_host("169.254.169.254", &allowed).unwrap_err();
-        assert_eq!(denied.code(), "HOST_NOT_ALLOWED");
-        assert!(validate_allowed_host("sql01.internal.evil", &allowed).is_err());
-    }
-
-    #[test]
-    fn accepts_only_known_object_types() {
-        assert_eq!(normalize_object_type("procedure").unwrap(), "procedure");
-        let rejected = normalize_object_type("table; DROP TABLE x").unwrap_err();
-        assert_eq!(rejected.code(), "INVALID_INPUT");
-    }
-
-    #[test]
-    fn rejects_incomplete_connection_and_overlong_password() {
-        let mut request = connection("secret");
-        request.host = " ".into();
-        assert_eq!(ConnectionSettings::try_from(&request).unwrap_err().code(), "INVALID_INPUT");
-
-        request.host = "http://sql01".into();
-        assert_eq!(ConnectionSettings::try_from(&request).unwrap_err().code(), "INVALID_INPUT");
-
-        let request = connection(&"x".repeat(257));
-        assert_eq!(ConnectionSettings::try_from(&request).unwrap_err().public_message(), "La contraseña supera la longitud permitida.");
-        assert!(ConnectionSettings::try_from(&connection("secret")).is_ok());
-    }
-
-    #[test]
-    fn rejects_control_characters_in_identifiers() {
-        assert!(require_identifier("dbo", "vacío").is_ok());
-        assert_eq!(require_identifier(" ", "vacío").unwrap_err().public_message(), "vacío");
-        assert_eq!(
-            require_identifier("dbo\u{0000}", "vacío").unwrap_err().code(),
-            "INVALID_INPUT"
-        );
-    }
 }
 
 /// A single authenticated, allow-listed SQL Server session used by bounded graph
@@ -375,7 +405,10 @@ impl SqlMetadataReader {
         let name = require_identifier(object_name, "Nombre de objeto no válido.")?;
         let schema = schema_name.unwrap_or_default().trim();
         if schema.len() > MAX_IDENTIFIER_LENGTH || schema.chars().any(char::is_control) {
-            return Err(AppError::invalid("INVALID_INPUT", "Nombre de esquema no válido."));
+            return Err(AppError::invalid(
+                "INVALID_INPUT",
+                "Nombre de esquema no válido.",
+            ));
         }
         let schema = schema.to_owned();
 
@@ -420,5 +453,92 @@ impl SqlMetadataReader {
             definition: row.get::<&str, _>(4).unwrap_or("").to_string(),
             modify_date: row.get::<&str, _>(5).map(str::to_owned),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ConnectionSettings, normalize_object_type, require_identifier, validate_allowed_target,
+    };
+    use crate::http::dto::SqlConnectionRequest;
+
+    fn connection(password: &str) -> SqlConnectionRequest {
+        SqlConnectionRequest {
+            host: "sql01.internal".into(),
+            port: 1433,
+            database: "ERP".into(),
+            username: "reader".into(),
+            password: password.into(),
+            trust_server_certificate: false,
+        }
+    }
+
+    #[test]
+    fn allows_exact_hosts_and_optional_host_ports() {
+        let allowed = vec![
+            "sql01.internal".to_string(),
+            "172.0.1.156:1433".to_string(),
+            "[::1]:1433".to_string(),
+        ];
+        assert!(validate_allowed_target("SQL01.INTERNAL.", 1433, &allowed).is_ok());
+        assert!(validate_allowed_target("SQL01.INTERNAL.", 2433, &allowed).is_ok());
+        assert!(validate_allowed_target("172.0.1.156", 1433, &allowed).is_ok());
+        assert!(validate_allowed_target("172.0.1.156", 22, &allowed).is_err());
+        assert!(validate_allowed_target("::1", 1433, &allowed).is_ok());
+        assert!(validate_allowed_target("::1", 80, &allowed).is_err());
+
+        let denied = validate_allowed_target("169.254.169.254", 1433, &allowed).unwrap_err();
+        assert_eq!(denied.code(), "HOST_NOT_ALLOWED");
+        assert!(validate_allowed_target("sql01.internal.evil", 1433, &allowed).is_err());
+    }
+
+    #[test]
+    fn accepts_only_known_object_types() {
+        assert_eq!(normalize_object_type("procedure").unwrap(), "procedure");
+        let rejected = normalize_object_type("table; DROP TABLE x").unwrap_err();
+        assert_eq!(rejected.code(), "INVALID_INPUT");
+    }
+
+    #[test]
+    fn rejects_incomplete_connection_and_overlong_password() {
+        let mut request = connection("secret");
+        request.host = " ".into();
+        assert_eq!(
+            ConnectionSettings::try_from(&request).unwrap_err().code(),
+            "INVALID_INPUT"
+        );
+
+        request.host = "http://sql01".into();
+        assert_eq!(
+            ConnectionSettings::try_from(&request).unwrap_err().code(),
+            "INVALID_INPUT"
+        );
+
+        let request = connection(&"x".repeat(257));
+        assert_eq!(
+            ConnectionSettings::try_from(&request)
+                .unwrap_err()
+                .public_message(),
+            "La contraseña supera la longitud permitida."
+        );
+        assert!(ConnectionSettings::try_from(&connection("secret")).is_ok());
+    }
+
+    #[test]
+    fn rejects_control_characters_in_identifiers() {
+        assert!(require_identifier("dbo", "vacío").is_ok());
+        assert_eq!(
+            require_identifier(" ", "vacío")
+                .unwrap_err()
+                .public_message(),
+            "vacío"
+        );
+        assert_eq!(
+            require_identifier("dbo\u{0000}", "vacío")
+                .unwrap_err()
+                .code(),
+            "INVALID_INPUT"
+        );
     }
 }

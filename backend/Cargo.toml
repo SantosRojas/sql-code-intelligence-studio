@@ -15,11 +15,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 subtle = "2"
 tiberius = { version = "0.13.0", default-features = false, features = ["tds73", "rustls"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
+tower = { version = "0.5", features = ["limit", "timeout"] }
 tower-http = { version = "0.6", features = ["cors", "limit", "trace"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+http-body-util = "0.1"
 serde_json = "1"
+tower = { version = "0.5", features = ["util"] }

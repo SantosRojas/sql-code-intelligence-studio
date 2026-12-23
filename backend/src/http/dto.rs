@@ -24,7 +24,9 @@ pub struct SearchObjectsRequest {
     pub take: Option<i32>,
 }
 
-fn default_object_type() -> String { "all".to_string() }
+fn default_object_type() -> String {
+    "all".to_string()
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,7 +127,9 @@ pub struct DependencyGraphResponse {
     pub notes: Vec<String>,
 }
 
-fn default_compatibility_level() -> u16 { 100 }
+fn default_compatibility_level() -> u16 {
+    100
+}
 
 #[cfg(test)]
 mod tests {
@@ -142,7 +146,8 @@ mod tests {
             "search": "sp_ventas",
             "objectType": "procedure",
             "take": 25
-        })).expect("valid search request");
+        }))
+        .expect("valid search request");
 
         assert_eq!(request.connection.host, "sql.internal");
         assert_eq!(request.connection.database, "ERP");
@@ -153,8 +158,9 @@ mod tests {
 
     #[test]
     fn analyze_request_defaults_to_sql_server_2008_grammar() {
-        let request: AnalyzeRequest = serde_json::from_value(serde_json::json!({ "sql": "SELECT 1;" }))
-            .expect("valid analyze request");
+        let request: AnalyzeRequest =
+            serde_json::from_value(serde_json::json!({ "sql": "SELECT 1;" }))
+                .expect("valid analyze request");
         assert_eq!(request.compatibility_level, 100);
     }
 
@@ -171,7 +177,8 @@ mod tests {
             "maxDepth": 4,
             "maxNodes": 90,
             "compatibilityLevel": 100
-        })).expect("valid dependency graph request");
+        }))
+        .expect("valid dependency graph request");
         assert_eq!(request.schema_name, "dbo");
         assert_eq!(request.object_name, "sp_Root");
         assert_eq!(request.max_depth, Some(4));

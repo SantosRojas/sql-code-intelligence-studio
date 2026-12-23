@@ -1,7 +1,7 @@
 use axum::{
-    Json,
+    Extension, Json,
     extract::State,
-    http::StatusCode,
+    http::{StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
 use serde_json::json;
@@ -10,14 +10,74 @@ use tracing::warn;
 use crate::{
     application::{dependency_explorer, error::AppError},
     http::dto::{
-        AnalyzeRequest, ApiError, ExploreDependenciesRequest, GetObjectRequest, SearchObjectsRequest, SqlConnectionRequest,
+        AnalyzeRequest, ExploreDependenciesRequest, GetObjectRequest, SearchObjectsRequest,
+        SqlConnectionRequest,
     },
     infrastructure::sqlserver,
+    observability::RequestContext,
     state::AppState,
 };
 
+const SERVICE_NAME: &str = "sql-code-intelligence-api";
+const SERVICE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub async fn health() -> impl IntoResponse {
-    Json(json!({ "status": "ok", "service": "sql-code-intelligence-api" }))
+    Json(json!({
+        "status": "ok",
+        "service": SERVICE_NAME,
+        "version": SERVICE_VERSION
+    }))
+}
+
+pub async fn health_ready(
+    State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
+) -> Response {
+    let request_id = ctx.as_ref().map(|Extension(c)| c.request_id.as_str());
+    match state.parser.check_health(request_id).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "ready",
+                "service": SERVICE_NAME,
+                "version": SERVICE_VERSION,
+                "checks": {
+                    "parser": "ok"
+                }
+            })),
+        )
+            .into_response(),
+        Err(error) => {
+            warn!(
+                operation = "health-ready",
+                code = error.code(),
+                detail = error.log_detail(),
+                "readiness check failed"
+            );
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "status": "degraded",
+                    "service": SERVICE_NAME,
+                    "version": SERVICE_VERSION,
+                    "checks": {
+                        "parser": "unavailable"
+                    }
+                })),
+            )
+                .into_response()
+        }
+    }
+}
+
+pub async fn metrics(State(state): State<AppState>) -> Response {
+    let body = state.metrics.render_prometheus();
+    (
+        StatusCode::OK,
+        [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
+        body,
+    )
+        .into_response()
 }
 
 pub async fn auth_check() -> impl IntoResponse {
@@ -26,81 +86,178 @@ pub async fn auth_check() -> impl IntoResponse {
 
 pub async fn test_connection(
     State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
     Json(request): Json<SqlConnectionRequest>,
 ) -> Response {
     match sqlserver::test_connection(&request, &state.config.sql_allowed_hosts).await {
-        Ok(result) => (StatusCode::OK, Json(result)).into_response(),
-        Err(error) => fail(error, "sql-test"),
+        Ok(result) => {
+            state.metrics.record_sql_operation("test", "ok");
+            (StatusCode::OK, Json(result)).into_response()
+        }
+        Err(error) => {
+            state
+                .metrics
+                .record_sql_operation("test", error.metric_outcome());
+            fail(error, "sql-test", ctx.as_ref().map(|Extension(c)| c))
+        }
     }
 }
 
 pub async fn search_objects(
     State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
     Json(request): Json<SearchObjectsRequest>,
 ) -> Response {
-    match sqlserver::search_objects(&request, state.config.max_objects_per_search, &state.config.sql_allowed_hosts).await {
+    match sqlserver::search_objects(
+        &request,
+        state.config.max_objects_per_search,
+        &state.config.sql_allowed_hosts,
+    )
+    .await
+    {
         Ok(objects) => {
+            state.metrics.record_sql_operation("search", "ok");
             let count = objects.len();
-            (StatusCode::OK, Json(json!({ "items": objects, "count": count }))).into_response()
-        },
-        Err(error) => fail(error, "sql-search"),
+            (
+                StatusCode::OK,
+                Json(json!({ "items": objects, "count": count })),
+            )
+                .into_response()
+        }
+        Err(error) => {
+            state
+                .metrics
+                .record_sql_operation("search", error.metric_outcome());
+            fail(error, "sql-search", ctx.as_ref().map(|Extension(c)| c))
+        }
     }
 }
 
 pub async fn get_object(
     State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
     Json(request): Json<GetObjectRequest>,
 ) -> Response {
     match sqlserver::get_object(&request, &state.config.sql_allowed_hosts).await {
-        Ok(object) => (StatusCode::OK, Json(object)).into_response(),
-        Err(error) => fail(error, "sql-object"),
+        Ok(object) => {
+            state.metrics.record_sql_operation("get_object", "ok");
+            (StatusCode::OK, Json(object)).into_response()
+        }
+        Err(error) => {
+            state
+                .metrics
+                .record_sql_operation("get_object", error.metric_outcome());
+            fail(error, "sql-object", ctx.as_ref().map(|Extension(c)| c))
+        }
     }
 }
 
 pub async fn analyze_sql(
     State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
     Json(request): Json<AnalyzeRequest>,
 ) -> Response {
+    let ctx_ref = ctx.as_ref().map(|Extension(c)| c);
     if request.sql.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "EMPTY_SQL", "El código SQL está vacío.".into());
+        return fail(
+            AppError::invalid("EMPTY_SQL", "El código SQL está vacío."),
+            "analyze",
+            ctx_ref,
+        );
     }
     if request.sql.len() > state.config.max_sql_length {
-        return api_error(StatusCode::PAYLOAD_TOO_LARGE, "SQL_TOO_LARGE", "El código supera el tamaño máximo permitido.".into());
+        return fail(
+            AppError::payload_too_large(
+                "SQL_TOO_LARGE",
+                "El código supera el tamaño máximo permitido.",
+            ),
+            "analyze",
+            ctx_ref,
+        );
     }
-    if !matches!(request.compatibility_level, 100 | 110 | 120 | 130 | 140 | 150 | 160 | 170 | 180) {
-        return api_error(StatusCode::BAD_REQUEST, "UNSUPPORTED_COMPATIBILITY_LEVEL", "Selecciona un nivel T-SQL entre 100 y 180.".into());
+    if !matches!(
+        request.compatibility_level,
+        100 | 110 | 120 | 130 | 140 | 150 | 160 | 170 | 180
+    ) {
+        return fail(
+            AppError::invalid(
+                "UNSUPPORTED_COMPATIBILITY_LEVEL",
+                "Selecciona un nivel T-SQL entre 100 y 180.",
+            ),
+            "analyze",
+            ctx_ref,
+        );
     }
 
-    match state.parser.analyze(&request.sql, request.compatibility_level).await {
+    match state
+        .parser
+        .analyze_with_context(
+            &request.sql,
+            request.compatibility_level,
+            ctx_ref.map(|c| c.request_id.as_str()),
+            ctx_ref.and_then(|c| c.traceparent.as_deref()),
+        )
+        .await
+    {
         Ok(result) => (StatusCode::OK, Json(result)).into_response(),
-        Err(error) => fail(error, "analyze"),
+        Err(error) => fail(error, "analyze", ctx_ref),
     }
 }
-
-fn api_error(status: StatusCode, code: &str, message: String) -> Response {
-    (status, Json(ApiError { code: code.into(), message })).into_response()
-}
-
-fn fail(error: AppError, operation: &'static str) -> Response {
-    warn!(operation, code = error.code(), detail = error.log_detail(), "request failed");
-    error.into_response()
-}
-
 
 pub async fn explore_dependencies(
     State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
     Json(request): Json<ExploreDependenciesRequest>,
 ) -> Response {
+    let ctx_ref = ctx.as_ref().map(|Extension(c)| c);
     match tokio::time::timeout(
         std::time::Duration::from_secs(90),
-        dependency_explorer::explore(&request, &state.config.sql_allowed_hosts, &state.parser),
-    ).await {
-        Ok(Ok(graph)) => (StatusCode::OK, Json(graph)).into_response(),
-        Ok(Err(error)) => fail(error, "dependency-graph"),
-        Err(_) => api_error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "DEPENDENCY_EXPLORATION_TIMEOUT",
-            "La exploración superó el límite de 90 segundos. Reduce la profundidad o el número máximo de nodos.".into(),
+        dependency_explorer::explore(
+            &request,
+            &state.config.sql_allowed_hosts,
+            &state.parser,
+            ctx_ref,
         ),
+    )
+    .await
+    {
+        Ok(Ok(graph)) => {
+            state.metrics.record_sql_operation("dependency_graph", "ok");
+            state
+                .metrics
+                .record_dependency_graph(graph.nodes.len(), graph.truncated);
+            (StatusCode::OK, Json(graph)).into_response()
+        }
+        Ok(Err(error)) => {
+            state
+                .metrics
+                .record_sql_operation("dependency_graph", error.metric_outcome());
+            fail(error, "dependency-graph", ctx_ref)
+        }
+        Err(_) => {
+            state
+                .metrics
+                .record_sql_operation("dependency_graph", "timeout");
+            fail(
+                AppError::timeout(
+                    "DEPENDENCY_EXPLORATION_TIMEOUT",
+                    "La exploración superó el límite de 90 segundos. Reduce la profundidad o el número máximo de nodos.",
+                    "dependency-graph-90s",
+                ),
+                "dependency-graph",
+                ctx_ref,
+            )
+        }
     }
+}
+
+fn fail(error: AppError, operation: &'static str, ctx: Option<&RequestContext>) -> Response {
+    warn!(
+        operation,
+        request_id = ctx.map(|c| c.request_id.as_str()).unwrap_or(""),
+        code = error.code(),
+        detail = error.log_detail(),
+        "request failed"
+    );
+    error.into_response()
 }
