@@ -1,5 +1,11 @@
 name: sql-code-intelligence-studio
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   web:
     build:
@@ -7,7 +13,7 @@ services:
       dockerfile: Dockerfile
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
     expose:
       - "8080"
     networks:
@@ -22,6 +28,16 @@ services:
       - /tmp
     cap_drop:
       - ALL
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   api:
     build:
@@ -36,10 +52,16 @@ services:
       PARSER_TIMEOUT_SECONDS: ${PARSER_TIMEOUT_SECONDS:-30}
       MAX_SQL_LENGTH: ${MAX_SQL_LENGTH:-1000000}
       MAX_OBJECTS_PER_SEARCH: ${MAX_OBJECTS_PER_SEARCH:-150}
-      RUST_LOG: ${RUST_LOG:-info,tower_http=info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      RATE_LIMIT_REQUESTS_PER_MINUTE: ${RATE_LIMIT_REQUESTS_PER_MINUTE:-120}
+      RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-30}
+      MAX_CONCURRENT_REQUESTS: ${MAX_CONCURRENT_REQUESTS:-64}
+      REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-110}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      RUST_LOG: ${RUST_LOG:-info,tower_http=warn}
     depends_on:
       parser:
-        condition: service_started
+        condition: service_healthy
     expose:
       - "8080"
     networks:
@@ -53,6 +75,16 @@ services:
       - /tmp
     cap_drop:
       - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/sql-code-intelligence-api", "--healthcheck-ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   parser:
     build:
@@ -61,6 +93,7 @@ services:
     environment:
       ASPNETCORE_URLS: http://0.0.0.0:8081
       DOTNET_EnableDiagnostics: "0"
+      PARSER_ANALYZE_TIMEOUT_SECONDS: ${PARSER_ANALYZE_TIMEOUT_SECONDS:-25}
     expose:
       - "8081"
     networks:
@@ -73,6 +106,16 @@ services:
       - /tmp
     cap_drop:
       - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "dotnet", "SqlAnalyzer.dll", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
 networks:
   public-app:

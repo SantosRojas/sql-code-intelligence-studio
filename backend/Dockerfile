@@ -1,8 +1,17 @@
-# Build stage
+# Build stage (aligned with Cargo.toml rust-version = "1.88" and Cargo.lock)
 FROM rust:1.90-bookworm AS builder
 WORKDIR /src
-COPY . ./
-RUN cargo build --release
+
+# Cache dependency compilation separately from application sources.
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir -p src \
+    && printf 'pub fn _dummy() {}\n' > src/lib.rs \
+    && printf 'fn main() {}\n' > src/main.rs \
+    && cargo build --release --locked \
+    && rm -rf src target/release/deps/sql_code_intelligence_api* target/release/sql-code-intelligence-api*
+
+COPY src ./src
+RUN cargo build --release --locked
 
 # Runtime stage
 FROM debian:bookworm-slim AS runtime

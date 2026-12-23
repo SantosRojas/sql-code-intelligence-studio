@@ -7,19 +7,34 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     name: Rust API
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Test
+      - uses: dtolnay/rust-toolchain@1.90.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - name: Check formatting
         working-directory: backend
-        run: cargo test --all-targets
+        run: cargo fmt --all -- --check
+      - name: Clippy lint
+        working-directory: backend
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit and integration tests
+        working-directory: backend
+        run: cargo test --locked --all-targets
       - name: Build release
         working-directory: backend
-        run: cargo build --release
+        run: cargo build --locked --release
 
   parser:
     name: .NET T-SQL parser
@@ -29,11 +44,17 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+          cache: true
+          cache-dependency-path: |
+            parser/SqlAnalyzer.csproj
+            parser.tests/SqlAnalyzer.Tests.csproj
       - name: Build
         working-directory: parser
-        run: dotnet build SqlAnalyzer.csproj --configuration Release
-      - name: Parser and analysis tests
-        run: dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release
+        run: dotnet build SqlAnalyzer.csproj --configuration Release -warnaserror
+      - name: Parser and analysis tests with coverage
+        run: dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release --collect:"XPlat Code Coverage"
+      - name: Check vulnerable NuGet packages
+        run: dotnet list parser/SqlAnalyzer.csproj package --vulnerable --include-transitive
 
   frontend:
     name: React frontend
@@ -43,9 +64,51 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Install dependencies
         working-directory: web
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+      - name: Lint
+        working-directory: web
+        run: npm run lint
+      - name: Unit tests and coverage thresholds
+        working-directory: web
+        run: npm run coverage
       - name: Type-check and build
         working-directory: web
         run: npm run build
+      - name: Audit high-severity npm vulnerabilities
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-coverage
+          path: web/coverage
+          retention-days: 7
+
+  e2e-smoke:
+    name: Playwright E2E smoke & accessibility
+    runs-on: ubuntu-latest
+    needs: [frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Install Chromium browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Build preview bundle
+        working-directory: web
+        run: npm run build
+      - name: Run smoke and accessibility E2E suite
+        working-directory: web
+        run: npm run e2e:smoke
