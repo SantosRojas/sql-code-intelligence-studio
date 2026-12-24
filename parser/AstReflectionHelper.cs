@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 
@@ -10,7 +11,7 @@ internal static class AstReflectionHelper
     internal static readonly HashSet<string> EmptyCteSet = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly ConcurrentDictionary<Type, ChildPropertyAccessor[]> ChildPropertiesCache = new();
-    private static readonly ConcurrentDictionary<(Type Type, string PropertyName), PropertyInfo?> NamedPropertyCache = new();
+    private static readonly ConcurrentDictionary<(Type Type, string PropertyName), Func<object, object?>?> NamedPropertyGetterCache = new();
 
     public static void AppendChildren(TSqlFragment fragment, List<TSqlFragment> destination)
     {
@@ -21,9 +22,9 @@ internal static class AstReflectionHelper
             object? value;
             try
             {
-                value = accessor.Property.GetValue(fragment);
+                value = accessor.Getter(fragment);
             }
-            catch (TargetInvocationException)
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
             {
                 continue;
             }
@@ -62,18 +63,22 @@ internal static class AstReflectionHelper
         if (instance is null || string.IsNullOrEmpty(propertyName))
             return null;
 
-        var property = NamedPropertyCache.GetOrAdd(
+        var getter = NamedPropertyGetterCache.GetOrAdd(
             (instance.GetType(), propertyName),
-            static key => key.Type.GetProperty(key.PropertyName, BindingFlags.Public | BindingFlags.Instance));
+            static key =>
+            {
+                var property = key.Type.GetProperty(key.PropertyName, BindingFlags.Public | BindingFlags.Instance);
+                return property is null ? null : CompileGetter(key.Type, property);
+            });
 
-        if (property is null || !property.CanRead || property.GetIndexParameters().Length != 0)
+        if (getter is null)
             return null;
 
         try
         {
-            return property.GetValue(instance);
+            return getter(instance);
         }
-        catch (TargetInvocationException)
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -180,9 +185,13 @@ internal static class AstReflectionHelper
             }
 
             var propertyType = property.PropertyType;
+            var getter = CompileGetter(type, property);
+            if (getter is null)
+                continue;
+
             if (typeof(TSqlFragment).IsAssignableFrom(propertyType))
             {
-                result.Add(new ChildPropertyAccessor(property, IsSingleFragment: true));
+                result.Add(new ChildPropertyAccessor(getter, IsSingleFragment: true));
                 continue;
             }
 
@@ -190,11 +199,29 @@ internal static class AstReflectionHelper
                 typeof(IEnumerable).IsAssignableFrom(propertyType) &&
                 CanContainFragments(propertyType))
             {
-                result.Add(new ChildPropertyAccessor(property, IsSingleFragment: false));
+                result.Add(new ChildPropertyAccessor(getter, IsSingleFragment: false));
             }
         }
 
         return result.Count == 0 ? [] : [.. result];
+    }
+
+    private static Func<object, object?>? CompileGetter(Type type, PropertyInfo property)
+    {
+        if (!property.CanRead || property.GetIndexParameters().Length != 0)
+            return null;
+
+        try
+        {
+            var instance = Expression.Parameter(typeof(object), "instance");
+            var access = Expression.Property(Expression.Convert(instance, type), property);
+            var boxed = Expression.Convert(access, typeof(object));
+            return Expression.Lambda<Func<object, object?>>(boxed, instance).Compile();
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static bool CanContainFragments(Type enumerableType)
@@ -235,5 +262,5 @@ internal static class AstReflectionHelper
         return true;
     }
 
-    private readonly record struct ChildPropertyAccessor(PropertyInfo Property, bool IsSingleFragment);
+    private readonly record struct ChildPropertyAccessor(Func<object, object?> Getter, bool IsSingleFragment);
 }
