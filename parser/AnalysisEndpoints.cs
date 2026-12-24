@@ -8,9 +8,18 @@ internal sealed record ParserOptions(TimeSpan AnalyzeTimeout)
     public const int DefaultAnalyzeTimeoutSeconds = 25;
     public const int MinAnalyzeTimeoutSeconds = 1;
     public const int MaxAnalyzeTimeoutSeconds = 300;
+    public const int DefaultMaxConcurrentAnalyses = 2;
+    public const int MinMaxConcurrentAnalyses = 1;
+    public const int MaxMaxConcurrentAnalyses = 16;
+
+    public int MaxConcurrentAnalyses { get; init; } = DefaultMaxConcurrentAnalyses;
 
     public static ParserOptions FromEnvironment() =>
-        new(ResolveAnalyzeTimeout(Environment.GetEnvironmentVariable("PARSER_ANALYZE_TIMEOUT_SECONDS")));
+        new(ResolveAnalyzeTimeout(Environment.GetEnvironmentVariable("PARSER_ANALYZE_TIMEOUT_SECONDS")))
+        {
+            MaxConcurrentAnalyses = ResolveMaxConcurrentAnalyses(
+                Environment.GetEnvironmentVariable("PARSER_MAX_CONCURRENT_ANALYSES")),
+        };
 
     public static TimeSpan ResolveAnalyzeTimeout(string? rawSeconds)
     {
@@ -26,6 +35,20 @@ internal sealed record ParserOptions(TimeSpan AnalyzeTimeout)
 
         return TimeSpan.FromSeconds(DefaultAnalyzeTimeoutSeconds);
     }
+
+    public static int ResolveMaxConcurrentAnalyses(string? rawCount)
+    {
+        if (string.IsNullOrWhiteSpace(rawCount))
+            return DefaultMaxConcurrentAnalyses;
+
+        if (int.TryParse(rawCount.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) &&
+            count > 0)
+        {
+            return Math.Clamp(count, MinMaxConcurrentAnalyses, MaxMaxConcurrentAnalyses);
+        }
+
+        return DefaultMaxConcurrentAnalyses;
+    }
 }
 
 internal static partial class AnalysisEndpoints
@@ -38,6 +61,7 @@ internal static partial class AnalysisEndpoints
         AnalysisService service,
         ParserMetrics metrics,
         ParserOptions options,
+        AnalysisConcurrencyLimiter concurrencyLimiter,
         HttpContext httpContext,
         ILogger<AnalysisService> logger,
         CancellationToken requestAborted)
@@ -72,11 +96,16 @@ internal static partial class AnalysisEndpoints
 
         using var timeoutCts = new CancellationTokenSource(options.AnalyzeTimeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, timeoutCts.Token);
-        var startedAt = Stopwatch.GetTimestamp();
 
+        var acquiredSlot = false;
         Task<AnalyzeResponse>? analysisTask = null;
         try
         {
+            // Queueing for a slot counts toward the request timeout so bursts stay bounded.
+            await concurrencyLimiter.WaitAsync(linkedCts.Token).ConfigureAwait(false);
+            acquiredSlot = true;
+
+            var startedAt = Stopwatch.GetTimestamp();
             analysisTask = Task.Run(
                 () => service.Analyze(request.Sql, request.CompatibilityLevel, linkedCts.Token),
                 linkedCts.Token);
@@ -108,6 +137,11 @@ internal static partial class AnalysisEndpoints
             return Results.Problem(
                 "No fue posible analizar el código SQL.",
                 statusCode: StatusCodes.Status422UnprocessableEntity);
+        }
+        finally
+        {
+            if (acquiredSlot)
+                concurrencyLimiter.Release();
         }
     }
 

@@ -41,6 +41,7 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Frontend con cliente API resiliente (timeout, cancelación, `401`), accesibilidad WAI-ARIA, `ErrorBoundary` y Monaco/diagramas cargados de forma diferida.
 - Suite Vitest con umbrales del 90 %, suite E2E Playwright con axe-core, cobertura .NET con umbrales, CI con lint/tests/auditoría/build de imágenes y Dependabot.
 - Contenedores endurecidos (`read_only`, `no-new-privileges`, límites, imágenes fijadas por digest, Nginx con CSP sin `'unsafe-eval'` y `/metrics` bloqueado).
+- Optimización de recursos: healthchecks cada 30 s con comprobación loopback liviana en el parser, Workstation GC y límite de análisis concurrentes (`PARSER_MAX_CONCURRENT_ANALYSES`), hilos Tokio configurables (`API_WORKER_THREADS`), `MALLOC_ARENA_MAX=2`, perfil release con LTO y Nginx de un solo worker (ADR 0007).
 - Decisiones registradas en `docs/adr/`; plan y fichas de mejora en `odd/tasks/`.
 
 ## Funcionalidades
@@ -155,6 +156,7 @@ Consulta `docs/DOKPLOY.md`, `docs/SECURITY.md`, `docs/DEPLOYMENT-CHECKLIST.md` y
 | `PARSER_BASE_URL` | No | `http://parser:8081` | Dirección interna del parser. |
 | `PARSER_TIMEOUT_SECONDS` | No | `30` | Timeout de solicitudes al parser (1–120). |
 | `PARSER_ANALYZE_TIMEOUT_SECONDS` | No | `25` | Timeout interno de análisis en el parser. |
+| `PARSER_MAX_CONCURRENT_ANALYSES` | No | `2` | Máximo de análisis T-SQL concurrentes en el parser (1–16). |
 | `MAX_SQL_LENGTH` | No | `1000000` | Máximo de caracteres SQL por análisis. |
 | `MAX_OBJECTS_PER_SEARCH` | No | `150` | Máximo de objetos por búsqueda. |
 | `CORS_ALLOWED_ORIGIN` | No | `http://localhost:5173` | Origen permitido para desarrollo. |
@@ -165,6 +167,7 @@ Consulta `docs/DOKPLOY.md`, `docs/SECURITY.md`, `docs/DEPLOYMENT-CHECKLIST.md` y
 | `MAX_CONCURRENT_REQUESTS` | No | `64` | Límite de solicitudes concurrentes en la API. |
 | `REQUEST_TIMEOUT_SECONDS` | No | `110` | Timeout de solicitud en la API. |
 | `TRUST_PROXY_HEADERS` | No | `true` | Usa IP reenviada por proxy; poner `false` si la API se expone sin proxy. |
+| `API_WORKER_THREADS` | No | `2` | Hilos worker de Tokio en la API (1–16). |
 | `APP_PORT` | No | `8088` | Puerto host en el Compose local. |
 
 No incluyas secretos en archivos versionados, capturas, logs ni variables `VITE_*`.

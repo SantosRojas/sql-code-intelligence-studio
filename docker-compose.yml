@@ -35,7 +35,7 @@ services:
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
-      interval: 15s
+      interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
@@ -60,6 +60,9 @@ services:
       REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-110}
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
       RUST_LOG: ${RUST_LOG:-info,tower_http=warn}
+      API_WORKER_THREADS: ${API_WORKER_THREADS:-2}
+      # Bounded glibc arenas keep RSS low under the container's thread pool.
+      MALLOC_ARENA_MAX: "2"
     depends_on:
       parser:
         condition: service_healthy
@@ -83,7 +86,7 @@ services:
     logging: *default-logging
     healthcheck:
       test: ["CMD", "/usr/local/bin/sql-code-intelligence-api", "--healthcheck-ready"]
-      interval: 15s
+      interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
@@ -96,6 +99,7 @@ services:
       ASPNETCORE_URLS: http://0.0.0.0:8081
       DOTNET_EnableDiagnostics: "0"
       PARSER_ANALYZE_TIMEOUT_SECONDS: ${PARSER_ANALYZE_TIMEOUT_SECONDS:-25}
+      PARSER_MAX_CONCURRENT_ANALYSES: ${PARSER_MAX_CONCURRENT_ANALYSES:-2}
     expose:
       - "8081"
     networks:
@@ -114,8 +118,15 @@ services:
     cpus: 1.0
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "dotnet", "SqlAnalyzer.dll", "--healthcheck"]
-      interval: 15s
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8081 &&
+          printf 'GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3 &&
+          grep -q '200 OK' <&3
+      interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s

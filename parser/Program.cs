@@ -13,6 +13,8 @@ builder.WebHost.ConfigureKestrel(static options =>
 });
 
 builder.Logging.ClearProviders();
+// Keep structured application logs while avoiding per-healthcheck framework noise.
+builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 builder.Logging.AddJsonConsole(static options =>
 {
     options.IncludeScopes = true;
@@ -23,6 +25,7 @@ builder.Logging.AddJsonConsole(static options =>
 builder.Services.AddSingleton<AnalysisService>();
 builder.Services.AddSingleton<ParserMetrics>();
 builder.Services.AddSingleton(ParserOptions.FromEnvironment());
+builder.Services.AddSingleton<AnalysisConcurrencyLimiter>();
 
 var app = builder.Build();
 app.UseCorrelationAndRequestLogging();

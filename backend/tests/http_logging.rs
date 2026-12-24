@@ -36,6 +36,7 @@ fn test_config() -> AppConfig {
         max_concurrent_requests: 32,
         request_timeout_seconds: 10,
         trust_proxy_headers: true,
+        worker_threads: 2,
     }
 }
 

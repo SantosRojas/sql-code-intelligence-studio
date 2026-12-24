@@ -24,6 +24,7 @@ pub struct AppConfig {
     pub max_concurrent_requests: usize,
     pub request_timeout_seconds: u64,
     pub trust_proxy_headers: bool,
+    pub worker_threads: usize,
 }
 
 impl AppConfig {
@@ -42,6 +43,7 @@ impl AppConfig {
         let max_concurrent_requests = parse_env("MAX_CONCURRENT_REQUESTS", 64_usize)?;
         let request_timeout_seconds = parse_env("REQUEST_TIMEOUT_SECONDS", 110_u64)?;
         let trust_proxy_headers = parse_bool_env("TRUST_PROXY_HEADERS", true)?;
+        let worker_threads = parse_worker_threads(env::var("API_WORKER_THREADS").ok().as_deref())?;
         let log_format = match env::var("LOG_FORMAT")
             .unwrap_or_else(|_| "json".into())
             .trim()
@@ -104,8 +106,28 @@ impl AppConfig {
             max_concurrent_requests,
             request_timeout_seconds,
             trust_proxy_headers,
+            worker_threads,
         })
     }
+}
+
+pub const MIN_WORKER_THREADS: usize = 1;
+pub const MAX_WORKER_THREADS: usize = 16;
+pub const DEFAULT_WORKER_THREADS: usize = 2;
+
+pub fn parse_worker_threads(raw: Option<&str>) -> anyhow::Result<usize> {
+    let Some(value) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(DEFAULT_WORKER_THREADS);
+    };
+
+    let parsed: usize = value
+        .parse()
+        .with_context(|| format!("invalid API_WORKER_THREADS '{value}': expected an integer"))?;
+    ensure!(
+        (MIN_WORKER_THREADS..=MAX_WORKER_THREADS).contains(&parsed),
+        "API_WORKER_THREADS must be between {MIN_WORKER_THREADS} and {MAX_WORKER_THREADS}"
+    );
+    Ok(parsed)
 }
 
 pub fn parse_allowed_hosts(raw: &str) -> anyhow::Result<Vec<String>> {
@@ -197,7 +219,7 @@ fn parse_bool_env(key: &str, default: bool) -> anyhow::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_allowed_hosts;
+    use super::{parse_allowed_hosts, parse_worker_threads};
 
     #[test]
     fn parses_exact_hosts_and_optional_ports() {
@@ -215,5 +237,17 @@ mod tests {
         assert!(parse_allowed_hosts("http://sql01").is_err());
         assert!(parse_allowed_hosts("sql01:0").is_err());
         assert!(parse_allowed_hosts("sql01:notaport").is_err());
+    }
+
+    #[test]
+    fn resolves_worker_threads_with_default_and_bounds() {
+        assert_eq!(parse_worker_threads(None).expect("default"), 2);
+        assert_eq!(parse_worker_threads(Some("")).expect("empty default"), 2);
+        assert_eq!(parse_worker_threads(Some(" 4 ")).expect("explicit"), 4);
+        assert_eq!(parse_worker_threads(Some("1")).expect("minimum"), 1);
+        assert_eq!(parse_worker_threads(Some("16")).expect("maximum"), 16);
+        assert!(parse_worker_threads(Some("0")).is_err());
+        assert!(parse_worker_threads(Some("17")).is_err());
+        assert!(parse_worker_threads(Some("abc")).is_err());
     }
 }

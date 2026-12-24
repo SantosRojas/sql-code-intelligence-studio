@@ -5,11 +5,13 @@
 **Alcance verificado:** `0.3.0` + endurecimiento de seguridad, observabilidad, rendimiento, pruebas, contenedores y documentación.
 **Plan de ejecución:** [`plan-mejoras-y-robustez.md`](plan-mejoras-y-robustez.md)
 
+**Plan de reducción de recursos:** [`plan-reduccion-recursos.md`](plan-reduccion-recursos.md)
+
 ---
 
 ## 1. Estado de cierre
 
-Las tareas `T-01` a `T-12` están implementadas y verificadas. Las únicas deudas remanentes son mejoras opcionales fuera del alcance original (ver «Deuda residual»).
+Las tareas `T-01` a `T-13` están implementadas y verificadas. Las únicas deudas remanentes son mejoras opcionales fuera del alcance original (ver «Deuda residual»).
 
 | ID | Tarea | Estado | Evidencia principal |
 | --- | --- | --- | --- |
@@ -24,7 +26,8 @@ Las tareas `T-01` a `T-12` están implementadas y verificadas. Las únicas deuda
 | [T-09](T-09-cliente-api-resiliente.md) | Cliente API resiliente | ✅ | `api.ts` con timeout/abort/`ApiError`, cancelación en UI, 100 % cobertura |
 | [T-10](T-10-hardening-contenedores-y-http.md) | Hardening de contenedores, headers y abuso | ✅ | Rate limit API/Nginx, CSP sin `'unsafe-eval'`, COOP/CORP, imágenes por digest, CI build |
 | [T-11](T-11-rendimiento-parser-y-backend.md) | Rendimiento y mantenibilidad del parser/backend | ✅ | `AnalysisService` dividido, getters compilados cacheados, benchmark y Coverlet con umbral |
-| [T-12](T-12-documentacion-y-adr.md) | Documentación viva y ADRs | ✅ | `docs/adr/0001`–`0006`, `README.md`, `docs/*`, fichas y plan actualizados |
+| [T-12](T-12-documentacion-y-adr.md) | Documentación viva y ADRs | ✅ | `docs/adr/0001`–`0007`, `README.md`, `docs/*`, fichas y plan actualizados |
+| [T-13](T-13-reduccion-recursos.md) | Reducción de consumo de recursos y optimización de contenedores | ✅ | Healthchecks 30 s/loopback, Workstation GC + gate en parser, `API_WORKER_THREADS`/`MALLOC_ARENA_MAX`/release LTO, Nginx 1 worker; plan `plan-reduccion-recursos.md` |
 
 ---
 
@@ -38,14 +41,15 @@ Las tareas `T-01` a `T-12` están implementadas y verificadas. Las únicas deuda
 | Cobertura frontend | **99.57 % sentencias · 96 % ramas · 100 % funciones · 99.76 % líneas**; umbral 90 % |
 | Calidad frontend | ESLint (React Hooks + `jsx-a11y`) y build `tsc` + Vite en verde |
 | Bundle inicial frontend | ~277 kB (gzip ~88 kB); Monaco y diagramas con carga diferida |
-| Pruebas Rust | **27**: 21 unitarias + 5 integración HTTP + 1 integración de logging |
-| Pruebas .NET | **67/67**; cobertura **79.01 % líneas / 75.39 % ramas**; umbral CI 75/70 |
+| Pruebas Rust | **28**: 22 unitarias + 5 integración HTTP + 1 integración de logging |
+| Pruebas .NET | **77/77**; cobertura **79.01 % líneas / 75.39 % ramas**; umbral CI 75/70 |
 | E2E Playwright | **7 tests** en 5 specs; `e2e:smoke` 3/3 sin SQL; suite completa contra stack real |
 | Correlación | `X-Request-Id`/`traceparent` de Nginx a API y parser |
 | Readiness y métricas | `/health/live`, `/health/ready`, `/metrics`; `/metrics` público bloqueado en Nginx |
 | Límites de abuso | Rate limiting en API y Nginx, concurrencia, timeouts y tamaño de request |
-| Parser (benchmark de referencia) | `v02`: p50 0.804 ms / p95 1.718 ms; `v03`: p50 0.721 ms / p95 1.670 ms |
-| Imágenes y operación | Base fijada por digest, healthchecks, límites CPU/RAM/pids, rotación de logs y `stop_grace_period` |
+| Parser (benchmark de referencia) | Post-cambio (3 corridas): `v02` p50 0.792–0.796 ms / p95 1.342–2.028 ms; `v03` p50 0.584–0.731 ms / p95 1.033–1.936 ms (corrida inicial en frío 1.142 ms) |
+| Imágenes y operación | Base fijada por digest, healthchecks cada 30 s (parser por loopback `bash /dev/tcp`), límites CPU/RAM/pids, rotación de logs y `stop_grace_period` |
+| Recursos en reposo (post-cambio) | parser 26.45 MB / 0.88 % / 15 PIDs; api 1.22 MB / 0.04 % / 3 PIDs; web 2.62 MB / 0.05 % / 2 PIDs (`podman stats` tras rebuild; incluye procesos transitorios) |
 
 ---
 
@@ -60,4 +64,4 @@ Las tareas `T-01` a `T-12` están implementadas y verificadas. Las únicas deuda
 
 ## 4. Cómo usar las fichas
 
-Cada archivo `T-XX-*.md` contiene objetivo, alcance, criterios de aceptación, verificación y una sección final **Estado de cierre** con la evidencia concreta. El plan `plan-mejoras-y-robustez.md` mantiene el estado de cada tarea y el registro de cambios.
+Cada archivo `T-XX-*.md` contiene objetivo, alcance, criterios de aceptación, verificación y una sección final **Estado de cierre** con la evidencia concreta. Los planes `plan-mejoras-y-robustez.md` y `plan-reduccion-recursos.md` mantienen el estado de cada tarea y el registro de cambios.

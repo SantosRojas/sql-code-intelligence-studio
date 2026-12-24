@@ -25,6 +25,14 @@
 - `[GeneratedRegex]` en análisis de T-SQL y pruebas de contrato/benchmark de fixtures.
 - Cobertura con Coverlet y verificación de umbrales en CI (mínimo 75 % líneas y 70 % ramas; cobertura actual ~79 % / ~75 %).
 
+### Reducción de consumo de recursos
+
+- Healthchecks de `web`, `api` y `parser` cada 30 s; el parser verifica `/health` por loopback con `bash /dev/tcp` sin arrancar un runtime .NET en cada ciclo y se conserva `--healthcheck` por compatibilidad.
+- Parser con Workstation GC (`ServerGarbageCollection=false`) y límite configurable de análisis concurrentes (`PARSER_MAX_CONCURRENT_ANALYSES`, default 2, rango 1–16); la espera de turno respeta timeout (`504`) y cancelación (`499`).
+- API con runtime Tokio de hilos configurables (`API_WORKER_THREADS`, default 2, rango 1–16), `MALLOC_ARENA_MAX=2` en Compose y perfil release `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`.
+- Nginx con `worker_processes 1`, `worker_connections 512` y rutas temporales en `/tmp` mediante `web/nginx-main.conf`, conservando CSP, rate limiting y proxy.
+- Plan `odd/tasks/plan-reduccion-recursos.md`, ficha `T-13` y ADR `0007`.
+
 ### Frontend
 
 - Cliente API resiliente con `ApiError` tipado, `AbortController`, timeout configurable, limpieza de sesión ante `401` y cancelación de exploraciones/análisis.
@@ -40,7 +48,7 @@
 - Compose con healthchecks, `depends_on: service_healthy`, límites de CPU/RAM/pids, rotación de logs y `stop_grace_period: 30s`.
 - Imágenes base fijadas por digest; Dockerfiles con caché de dependencias; `npm ci` obligatorio.
 - CI con `fmt`, `clippy -D warnings`, pruebas Rust, cobertura .NET con umbrales, Vitest con umbrales, ESLint, build, auditoría npm, smoke E2E, validación de Compose y build de las tres imágenes; Dependabot semanal.
-- ADRs `docs/adr/0001`–`0006`, documentación viva actualizada y plan `odd/tasks` cerrado.
+- ADRs `docs/adr/0001`–`0007`, documentación viva actualizada y plan `odd/tasks` cerrado.
 - Corregido test Rust intermitente de logging (`structured_json_logs_include_request_id_and_never_contain_secrets`) aislándolo en su propio binario de test con subscriber global.
 
 ## 0.3.0 — Dependencias recursivas y linaje de datos

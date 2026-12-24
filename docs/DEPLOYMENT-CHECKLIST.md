@@ -17,13 +17,14 @@
 - [ ] Configurar el dominio exclusivamente para `web` en el puerto interno `8080`.
 - [ ] Habilitar HTTPS y restringir el ingreso al dominio mediante VPN/firewall o control perimetral equivalente.
 - [ ] No publicar ni asignar dominios a `api:8080` o `parser:8081`.
-- [ ] Revisar variables opcionales: `LOG_FORMAT=json`, `RATE_LIMIT_REQUESTS_PER_MINUTE=120`, `RATE_LIMIT_BURST=30`, `MAX_CONCURRENT_REQUESTS=64`, `REQUEST_TIMEOUT_SECONDS=110`, `PARSER_TIMEOUT_SECONDS=30`, `PARSER_ANALYZE_TIMEOUT_SECONDS=25`.
+- [ ] Revisar variables opcionales: `LOG_FORMAT=json`, `RATE_LIMIT_REQUESTS_PER_MINUTE=120`, `RATE_LIMIT_BURST=30`, `MAX_CONCURRENT_REQUESTS=64`, `REQUEST_TIMEOUT_SECONDS=110`, `PARSER_TIMEOUT_SECONDS=30`, `PARSER_ANALYZE_TIMEOUT_SECONDS=25`, `PARSER_MAX_CONCURRENT_ANALYSES=2`, `API_WORKER_THREADS=2`.
 - [ ] Mantener `TRUST_PROXY_HEADERS=true` solo si la API queda detrás de Nginx/Traefik y nunca se expone directamente; si se publica sin proxy, usar `false`.
 - [ ] Desplegar y comprobar `/health/live` (`200`), `/health/ready` (`200` con parser sano) y que `/metrics` responde `403` desde el dominio público.
 
 ## Verificación operativa
 
-- [ ] Comprobar que `web`, `api` y `parser` aparecen `healthy` en Docker Compose.
+- [ ] Comprobar que `web`, `api` y `parser` aparecen `healthy` en Docker Compose (healthchecks cada 30 s; el arranque inicial puede tardar hasta ~30–40 s en reflejarse).
+- [ ] Verificar con `docker stats` que el consumo en reposo es acorde a los límites y que Nginx mantiene un solo worker.
 - [ ] Confirmar cabeceras de seguridad (`Content-Security-Policy`, `X-Frame-Options`, `Referrer-Policy`, `COOP`, `CORP`) y ausencia de errores de consola/CSP en el navegador.
 - [ ] Verificar que una ráfaga de solicitudes a `/api/*` recibe `429` con `Retry-After`.
 - [ ] Revisar que los logs JSON no incluyen contraseñas, tokens ni definiciones SQL completas.

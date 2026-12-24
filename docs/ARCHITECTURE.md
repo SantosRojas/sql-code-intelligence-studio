@@ -23,6 +23,7 @@ SQL Code Intelligence Studio es una herramienta de lectura y comprensión estát
 - Axum expone endpoints HTTP y valida el token bearer con tiempo constante.
 - Errores centralizados en `AppError` (`application/error.rs`) con códigos estables; los detalles internos solo van a logs sanitizados.
 - Middleware de correlación (`X-Request-Id`/`traceparent`), rate limiting en memoria por IP, límite de concurrencia, timeout y logs JSON opcionales.
+- Runtime Tokio multihilo explícito con `API_WORKER_THREADS` (default 2, rango 1–16), `MALLOC_ARENA_MAX=2` en Compose y perfil release con `lto = "thin"`, `codegen-units = 1` y `strip = "symbols"`.
 - Endpoints operativos `/health/live`, `/health/ready` (comprueba el parser), `/metrics` Prometheus y `--healthcheck-ready` CLI.
 - Tiberius conecta a SQL Server por TCP con TDS 7.3 y rustls; las credenciales se mantienen en `SecretString` y el host se valida contra `SQL_ALLOWED_HOSTS` antes de abrir el socket.
 - Las búsquedas usan consultas estáticas y parámetros TDS; solo consulta metadatos y definiciones.
@@ -33,6 +34,7 @@ SQL Code Intelligence Studio es una herramienta de lectura y comprensión estát
 
 - ASP.NET Core Minimal API aislada en la red Docker interna `parser-internal`.
 - Kestrel con límite de request de 2 MiB, timeout/cancelación de análisis, `/health`, `/metrics` y `--healthcheck` nativo.
+- Workstation GC (`ServerGarbageCollection=false`) y límite configurable de análisis concurrentes (`PARSER_MAX_CONCURRENT_ANALYSES`, default 2, rango 1–16) mediante `AnalysisConcurrencyLimiter`; la espera de turno cuenta para el timeout (`504`) y respeta la cancelación (`499`).
 - ScriptDom analiza T-SQL y devuelve diagnósticos, dependencias estructuradas, grafo de flujo y linaje estático.
 - `AnalysisService` se divide en archivos parciales (`AnalysisService.cs`, `.Flow.cs`, `.Dependencies.cs`) para separar flujo, resolución de dependencias y utilidades.
 - `AstReflectionHelper` cachea getters compilados por tipo/propiedad en lugar de invocar `PropertyInfo.GetValue` en cada nodo.
@@ -80,6 +82,7 @@ La API contiene consultas estáticas de metadatos con parámetros y no expone un
 - Frontend: Monaco y las vistas con React Flow/ELK.js se cargan con `React.lazy`; el chunk inicial queda en ~277 kB (gzip ~88 kB) y Monaco pesa ~3,2 MB solo al abrir un objeto. `monaco-editor/editor/editor.api` + contribuciones concretas evita registrar lenguajes innecesarios.
 - Parser: la reflexión se limita a tipos de ScriptDom y se resuelve con getters compilados cacheados; el benchmark de fixtures (200 iteraciones) mide p50 ~0.8 ms y p95 ~1.7 ms en el entorno de contenedores de referencia (ver `docs/BUILD-STATUS.md`).
 - Explorador de dependencias: se mantiene una conexión TDS por recorrido y se procesan lotes del frontier con hasta 4 llamadas concurrentes al parser (`analyze_batch`, con orden preservado), acotados por los límites de profundidad/nodos y el timeout global de 90 s.
+- Contenedores: los healthchecks corren cada 30 s y el del parser comprueba `/health` por loopback con `bash /dev/tcp` sin arrancar otro runtime .NET; Nginx usa un solo worker (`worker_processes 1`, `worker_connections 512`) con rutas temporales en `/tmp`. Ver ADR 0007.
 
 ## Contratos y mapa de código
 

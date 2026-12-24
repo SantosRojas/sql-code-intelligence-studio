@@ -114,35 +114,96 @@ public sealed class ObservabilityAndHardeningTests
         Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), ParserOptions.ResolveAnalyzeTimeout(rawSeconds));
     }
 
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData("", 2)]
+    [InlineData("abc", 2)]
+    [InlineData("0", 2)]
+    [InlineData("-1", 2)]
+    [InlineData("1", 1)]
+    [InlineData("4", 4)]
+    [InlineData("99", 16)]
+    public void ParserOptionsResolvesAndClampsMaxConcurrentAnalyses(string? rawCount, int expectedCount)
+    {
+        Assert.Equal(expectedCount, ParserOptions.ResolveMaxConcurrentAnalyses(rawCount));
+    }
+
+    [Fact]
+    public async Task AnalysisConcurrencyLimiterBoundsWaitersAndReleasesItsSlot()
+    {
+        var options = new ParserOptions(TimeSpan.FromSeconds(1)) { MaxConcurrentAnalyses = 1 };
+        using var limiter = new AnalysisConcurrencyLimiter(options);
+
+        await limiter.WaitAsync(CancellationToken.None);
+
+        using var waitingCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => limiter.WaitAsync(waitingCts.Token));
+
+        limiter.Release();
+        await limiter.WaitAsync(CancellationToken.None);
+        limiter.Release();
+    }
+
+    [Fact]
+    public async Task AnalysisEndpointsReturnsGatewayTimeoutWhenConcurrencyQueueExceedsDeadline()
+    {
+        var service = new AnalysisService();
+        var metrics = new ParserMetrics();
+        var options = new ParserOptions(TimeSpan.FromMilliseconds(100)) { MaxConcurrentAnalyses = 1 };
+        using var limiter = new AnalysisConcurrencyLimiter(options);
+        await limiter.WaitAsync(CancellationToken.None);
+        try
+        {
+            var queuedCtx = new DefaultHttpContext();
+            var queuedResult = await AnalysisEndpoints.Analyze(
+                new AnalyzeRequest("SELECT 1;", 150),
+                service,
+                metrics,
+                options,
+                limiter,
+                queuedCtx,
+                NullLogger<AnalysisService>.Instance,
+                CancellationToken.None);
+
+            Assert.Equal(StatusCodes.Status504GatewayTimeout, Assert.IsAssignableFrom<IStatusCodeHttpResult>(queuedResult).StatusCode);
+            Assert.Contains("analyze_errors_total{reason=\"timeout\"} 1\n", metrics.RenderPrometheus(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            limiter.Release();
+        }
+    }
+
     [Fact]
     public async Task AnalysisEndpointsHandlesValidationSuccessCancellationAndNeverStoresSqlInContext()
     {
         var service = new AnalysisService();
         var metrics = new ParserMetrics();
         var options = new ParserOptions(TimeSpan.FromSeconds(25));
+        using var limiter = new AnalysisConcurrencyLimiter(options);
         var logger = NullLogger<AnalysisService>.Instance;
 
         var emptyCtx = new DefaultHttpContext();
-        var emptyResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest("   ", 150), service, metrics, options, emptyCtx, logger, CancellationToken.None);
+        var emptyResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest("   ", 150), service, metrics, options, limiter, emptyCtx, logger, CancellationToken.None);
         Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(emptyResult).StatusCode);
 
         var largeCtx = new DefaultHttpContext();
-        var largeResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest(new string('A', 1_000_001), 150), service, metrics, options, largeCtx, logger, CancellationToken.None);
+        var largeResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest(new string('A', 1_000_001), 150), service, metrics, options, limiter, largeCtx, logger, CancellationToken.None);
         Assert.Equal(StatusCodes.Status413PayloadTooLarge, Assert.IsAssignableFrom<IStatusCodeHttpResult>(largeResult).StatusCode);
 
         var badCompatCtx = new DefaultHttpContext();
-        var badCompatResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest("SELECT 1;", 999), service, metrics, options, badCompatCtx, logger, CancellationToken.None);
+        var badCompatResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest("SELECT 1;", 999), service, metrics, options, limiter, badCompatCtx, logger, CancellationToken.None);
         Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(badCompatResult).StatusCode);
 
         using var cancelledCts = new CancellationTokenSource();
         cancelledCts.Cancel();
         var cancelledCtx = new DefaultHttpContext();
-        var cancelledResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest("SELECT 1;", 150), service, metrics, options, cancelledCtx, logger, cancelledCts.Token);
+        var cancelledResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest("SELECT 1;", 150), service, metrics, options, limiter, cancelledCtx, logger, cancelledCts.Token);
         Assert.Equal(499, Assert.IsAssignableFrom<IStatusCodeHttpResult>(cancelledResult).StatusCode);
 
         const string secretSql = "SELECT 'SUPER_SECRET_SQL_BODY_DO_NOT_LOG' AS SecretCol;";
         var okCtx = new DefaultHttpContext();
-        var okResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest(secretSql, 150), service, metrics, options, okCtx, logger, CancellationToken.None);
+        var okResult = await AnalysisEndpoints.Analyze(new AnalyzeRequest(secretSql, 150), service, metrics, options, limiter, okCtx, logger, CancellationToken.None);
         Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(okResult).StatusCode);
         Assert.Equal(secretSql.Length, okCtx.Items[CorrelationHelper.SqlLengthItemKey]);
         Assert.Equal(150, okCtx.Items[CorrelationHelper.CompatibilityLevelItemKey]);

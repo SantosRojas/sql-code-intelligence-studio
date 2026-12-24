@@ -8,8 +8,7 @@ use sql_code_intelligence_api::{
     build_router, config::AppConfig, observability::init_tracing, state::AppState,
 };
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     if let Some(arg) = std::env::args().nth(1)
         && (arg == "--healthcheck" || arg == "--healthcheck-ready")
     {
@@ -18,10 +17,39 @@ async fn main() -> ExitCode {
         } else {
             "/health/live"
         };
-        return run_healthcheck(path).await;
+        return match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime.block_on(run_healthcheck(path)),
+            Err(error) => {
+                eprintln!("fatal: failed to start healthcheck runtime: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
 
-    match run_server().await {
+    let config = match AppConfig::from_env() {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("fatal: invalid application configuration: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let worker_threads = config.worker_threads;
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(worker_threads)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("fatal: failed to start runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match runtime.block_on(run_server(config)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("fatal: {error:#}");
@@ -30,21 +58,26 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run_server() -> Result<()> {
-    let config = AppConfig::from_env().context("invalid application configuration")?;
+async fn run_server(config: AppConfig) -> Result<()> {
     init_tracing(config.log_format);
 
     let bind: SocketAddr = config
         .bind_address
         .parse()
         .context("API_BIND_ADDRESS must be a valid socket address")?;
+    let workers = config.worker_threads;
     let state = AppState::try_new(Arc::new(config))?;
     let app = build_router(state)?;
 
     let listener = TcpListener::bind(bind)
         .await
         .context("failed to bind API listener")?;
-    info!(address = %bind, version = env!("CARGO_PKG_VERSION"), "SQL Code Intelligence API started");
+    info!(
+        address = %bind,
+        version = env!("CARGO_PKG_VERSION"),
+        worker_threads = workers,
+        "SQL Code Intelligence API started"
+    );
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
