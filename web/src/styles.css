@@ -60,7 +60,7 @@
   --editor-flow-highlight: rgba(57, 120, 219, .13);
   --focus-ring: #2d6bcc;
   --login-bg: #101c31;
-  --login-footer: rgba(220, 230, 244, .5);
+  --login-footer: rgba(220, 230, 244, .78);
   --login-card-border: transparent;
   --login-glow-a: #377be2;
   --login-glow-b: #7354cf;
@@ -76,7 +76,7 @@
   --sidebar-text: #edf4ff;
   --sidebar-text-soft: #d7e0ed;
   --sidebar-heading: #f3f7fd;
-  --sidebar-muted: #7b8ea9;
+  --sidebar-muted: #93a5be;
   --sidebar-label: #7689a4;
   --sidebar-field-label: #b1bfd2;
   --sidebar-input-bg: #172842;
@@ -155,7 +155,7 @@
   --editor-flow-highlight: rgba(91, 156, 255, .22);
   --focus-ring: #7eb0ff;
   --login-bg: #070d18;
-  --login-footer: rgba(203, 215, 232, .45);
+  --login-footer: rgba(203, 215, 232, .78);
   --login-card-border: rgba(255, 255, 255, .07);
   --login-theme-bg: rgba(255, 255, 255, .06);
   --sidebar-bg-start: #0d1626;
