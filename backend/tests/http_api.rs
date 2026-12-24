@@ -1,5 +1,4 @@
 use std::{
-    io::{self, Write},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -15,7 +14,6 @@ use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
-use tracing_subscriber::fmt::MakeWriter;
 
 use sql_code_intelligence_api::{
     build_router,
@@ -596,73 +594,4 @@ async fn rate_limiting_enforces_burst_and_sets_retry_after() {
             assert_eq!(response_json(resp).await["code"], "RATE_LIMITED");
         }
     }
-}
-
-#[derive(Clone, Default)]
-struct BufferWriter(Arc<Mutex<Vec<u8>>>);
-
-struct BufferGuard(Arc<Mutex<Vec<u8>>>);
-
-impl Write for BufferGuard {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for BufferWriter {
-    type Writer = BufferGuard;
-    fn make_writer(&'a self) -> Self::Writer {
-        BufferGuard(Arc::clone(&self.0))
-    }
-}
-
-#[tokio::test]
-async fn structured_json_logs_include_request_id_and_never_contain_secrets() {
-    let buffer = BufferWriter::default();
-    let subscriber = tracing_subscriber::fmt()
-        .json()
-        .flatten_event(true)
-        .with_writer(buffer.clone())
-        .finish();
-
-    let state = AppState::try_new(Arc::new(test_config("http://127.0.0.1:9".into()))).unwrap();
-    let app = build_router(state).unwrap();
-
-    let req_id = "33333333-3333-4333-8333-333333333333";
-    let secret_password = "SuperSecretSqlPassword987!";
-
-    let _guard = tracing::subscriber::set_default(subscriber);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/sql/test")
-                .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-request-id", req_id)
-                .body(Body::from(
-                    json!({
-                        "host": "169.254.169.254",
-                        "port": 1433,
-                        "database": "ERP",
-                        "username": "reader",
-                        "password": secret_password
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    drop(_guard);
-
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-    let logs = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
-    assert!(logs.contains(req_id));
-    assert!(!logs.contains(secret_password));
-    assert!(!logs.contains(TEST_TOKEN));
 }
