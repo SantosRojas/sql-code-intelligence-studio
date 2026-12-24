@@ -40,6 +40,10 @@ export default function FlowDiagram({
   onNodeSelect,
 }: Props) {
   const elk = useMemo(() => new ELK(), []);
+  const flowNodesById = useMemo(
+    () => new Map((analysis?.nodes ?? []).map((node) => [node.id, node] as const)),
+    [analysis],
+  );
   const [positionedNodes, setPositionedNodes] = useState<PositionedFlowNode[]>([]);
   const [layouting, setLayouting] = useState(false);
   const [layoutError, setLayoutError] = useState(false);
@@ -84,7 +88,7 @@ export default function FlowDiagram({
     elk.layout(graph).then((layout) => {
       if (cancelled) return;
       const positioned = (layout.children ?? []).flatMap((item): PositionedFlowNode[] => {
-        const source = analysis.nodes.find((node) => node.id === item.id);
+        const source = flowNodesById.get(item.id);
         if (!source) return [];
         return [{ id: source.id, x: item.x ?? 0, y: item.y ?? 0, source }];
       });
@@ -97,7 +101,7 @@ export default function FlowDiagram({
     });
 
     return () => { cancelled = true; };
-  }, [analysis, elk]);
+  }, [analysis, elk, flowNodesById]);
 
   const displayNodes = useMemo<Node[]>(() => {
     const canvas = canvasTokens[theme];
@@ -228,7 +232,7 @@ export default function FlowDiagram({
             elementsSelectable
             onInit={(instance) => { flowRef.current = instance; }}
             onNodeClick={(_, node) => {
-              const source = analysis.nodes.find((item) => item.id === node.id);
+              const source = flowNodesById.get(node.id);
               if (source && !source.isSynthetic) onNodeSelect?.(source);
             }}
           >
@@ -238,7 +242,7 @@ export default function FlowDiagram({
               zoomable
               maskColor={canvasTokens[theme].minimapMask}
               nodeColor={(node) => {
-                const source = analysis.nodes.find((item) => item.id === node.id);
+                const source = flowNodesById.get(node.id);
                 return flowPalette(theme, source?.kind).border;
               }}
             />

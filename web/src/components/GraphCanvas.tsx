@@ -60,6 +60,10 @@ export default function GraphCanvas({
   onEdgeClick,
 }: Props) {
   const elk = useMemo(() => new ELK(), []);
+  const inputNodesById = useMemo(
+    () => new Map(inputNodes.map((node) => [node.id, node] as const)),
+    [inputNodes],
+  );
   const [positionedNodes, setPositionedNodes] = useState<PositionedGraphNode[]>([]);
   const [layouting, setLayouting] = useState(false);
   const [layoutError, setLayoutError] = useState(false);
@@ -87,14 +91,14 @@ export default function GraphCanvas({
       },
       children: inputNodes.map((node) => ({ id: node.id, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT })),
       edges: inputEdges
-        .filter((edge) => inputNodes.some((node) => node.id === edge.source) && inputNodes.some((node) => node.id === edge.target))
+        .filter((edge) => inputNodesById.has(edge.source) && inputNodesById.has(edge.target))
         .map((edge) => ({ id: edge.id, sources: [edge.source], targets: [edge.target] })),
     };
 
     elk.layout(graph).then((layout) => {
       if (cancelled) return;
       const positioned = (layout.children ?? []).flatMap((item): PositionedGraphNode[] => {
-        const source = inputNodes.find((node) => node.id === item.id);
+        const source = inputNodesById.get(item.id);
         if (!source) return [];
         return [{ id: source.id, x: item.x ?? 0, y: item.y ?? 0, source }];
       });
@@ -107,7 +111,7 @@ export default function GraphCanvas({
     });
 
     return () => { cancelled = true; };
-  }, [inputNodes, inputEdges, elk]);
+  }, [inputNodes, inputNodesById, inputEdges, elk]);
 
   const displayNodes = useMemo<Node[]>(() => positionedNodes.map(({ id, x, y, source }) => {
     const palette = graphPalette(theme, source.status ?? source.kind);
@@ -139,7 +143,7 @@ export default function GraphCanvas({
   const displayEdges = useMemo<Edge[]>(() => {
     const canvas = canvasTokens[theme];
     return inputEdges
-      .filter((edge) => inputNodes.some((node) => node.id === edge.source) && inputNodes.some((node) => node.id === edge.target))
+      .filter((edge) => inputNodesById.has(edge.source) && inputNodesById.has(edge.target))
       .map((edge) => ({
         id: edge.id,
         source: edge.source,
@@ -151,7 +155,7 @@ export default function GraphCanvas({
         labelStyle: { fill: canvas.labelText, fontSize: 10, fontWeight: 600 },
         labelBgStyle: { fill: canvas.labelBg, fillOpacity: 0.94 },
       }));
-  }, [inputNodes, inputEdges, theme]);
+  }, [inputNodesById, inputEdges, theme]);
 
   if (inputNodes.length === 0) {
     return <div className="empty-state"><Network size={30} /><strong>{emptyTitle}</strong><span>{emptyDescription}</span></div>;
@@ -186,7 +190,7 @@ export default function GraphCanvas({
               zoomable
               maskColor={canvasTokens[theme].minimapMask}
               nodeColor={(node) => {
-                const source = inputNodes.find((item) => item.id === node.id);
+                const source = inputNodesById.get(node.id);
                 return graphPalette(theme, source?.status ?? source?.kind).border;
               }}
             />
