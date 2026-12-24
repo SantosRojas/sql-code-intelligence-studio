@@ -271,6 +271,11 @@ export async function checkAccess(signal?: AbortSignal): Promise<void> {
   await request<{ authenticated: boolean }>('/auth/check', { signal });
 }
 
+export async function getAllowedHosts(signal?: AbortSignal): Promise<string[]> {
+  const response = await request<{ hosts: string[] }>('/sql/allowed-hosts', { signal });
+  return response.hosts;
+}
+
 export function testConnection(
   connection: SqlConnection,
   signal?: AbortSignal,

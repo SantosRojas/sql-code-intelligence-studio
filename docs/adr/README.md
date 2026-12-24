@@ -11,3 +11,4 @@ Registro conciso de decisiones de arquitectura relevantes para SQL Code Intellig
 | [0005](0005-observability-baseline.md) | Línea base de observabilidad, correlación, readiness y métricas | Aceptada | 2026-12-23 |
 | [0006](0006-container-hardening.md) | Endurecimiento de contenedores, healthchecks nativos y política HTTP | Aceptada | 2026-12-23 |
 | [0007](0007-reduccion-recursos-contenedores.md) | Reducción de consumo de recursos en contenedores | Aceptada | 2026-12-24 |
+| [0008](0008-objetos-cifrados-y-fuente-local.md) | Objetos cifrados y análisis de fuente local | Aceptada | 2026-12-24 |

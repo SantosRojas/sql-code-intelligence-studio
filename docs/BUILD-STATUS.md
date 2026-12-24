@@ -18,6 +18,8 @@
 ### API Rust
 
 - `AppError` tipado con códigos estables y validación de DTOs antes de abrir conexiones TDS; `SecretString` para `APP_ACCESS_TOKEN`; `SQL_ALLOWED_HOSTS` con soporte `host:puerto` e IPv6.
+- Objetos cifrados: `isEncrypted`, errores `OBJECT_ENCRYPTED`/`VIEW_DEFINITION_DENIED`/`DEFINITION_UNAVAILABLE`, `isPartial` en el grafo y fallback parcial con `sys.sql_expression_dependencies` para raíces cifradas.
+- `GET /api/sql/allowed-hosts` devuelve la lista configurada en `SQL_ALLOWED_HOSTS` para el selector de servidor de la UI.
 - `ParserClient` sin `.expect()`, con detalles internos sanitizados y nunca devueltos al cliente.
 - Logs JSON opcionales (`LOG_FORMAT`), correlación `X-Request-Id`/`traceparent`, redacción probada.
 - `/health/live`, `/health/ready`, `/metrics`, `--healthcheck-ready`.
@@ -30,6 +32,8 @@
 - Cliente API resiliente (`ApiError`, timeout, `AbortController`, limpieza ante `401`, cancelación de operaciones).
 - Accesibilidad WAI-ARIA en pestañas y toast, `ErrorBoundary`, `copyCode` seguro, contraste ajustado en tema oscuro.
 - Monaco con `editor.api` + contribuciones SQL necesarias; `SqlEditor`, `FlowDiagram`, `DependencyGraphView` y `DataLineageView` con carga diferida.
+- Indicador «Cifrado» en el explorador; panel de objeto sin definición; grafo parcial con nodos cifrados y aristas `metadata`; modal de análisis de archivo `.sql` o T-SQL pegado como fuente local.
+- Campo de servidor como desplegable con los hosts permitidos por el backend (parseo de `host:puerto`/IPv6 y campo manual de respaldo).
 - Vitest + Testing Library + jsdom con umbrales del 90 % en sentencias, ramas, funciones y líneas.
 - Suite E2E Playwright con axe-core en `web/e2e/`; `e2e:smoke` sin SQL para CI y suite completa parametrizada por `E2E_*`.
 
@@ -39,7 +43,7 @@
 - Compose: healthchecks cada 30 s con comprobación loopback liviana del parser (`bash /dev/tcp`) sin arrancar otro runtime .NET, `depends_on: service_healthy`, límites CPU/RAM/pids, rotación de logs y `stop_grace_period: 30s`.
 - Imágenes base fijadas por digest; Dockerfiles con caché de dependencias; `npm ci` obligatorio.
 - CI: backend (fmt/clippy/tests/build), parser (build/tests/cobertura/auditoría NuGet), containers (`compose config` + build de 3 imágenes), frontend (lint/coverage/build/audit), e2e-smoke; Dependabot semanal.
-- ADRs `docs/adr/0001`–`0007` y documentación viva actualizada.
+- ADRs `docs/adr/0001`–`0008` y documentación viva actualizada.
 
 ## Evidencia ejecutada el 2026-12-24
 
@@ -48,7 +52,7 @@
 | Comando | Resultado |
 |---|---|
 | `npm run lint` | ✅ Sin errores (ESLint + React Hooks + `jsx-a11y`) |
-| `npm run coverage` | ✅ **128/128 tests en 14 archivos**; 99.57 % sentencias, 96 % ramas, 100 % funciones, 99.76 % líneas; umbral 90 % superado |
+| `npm run coverage` | ✅ **137/137 tests en 15 archivos**; 99.59 % sentencias, 96.30 % ramas, 100 % funciones, 99.77 % líneas; umbral 90 % superado |
 | `npm run build` | ✅ `tsc` + Vite OK; chunk inicial ~277 kB (gzip ~88 kB); `SqlEditor` (Monaco) ~3.24 MB y chunk compartido de diagramas ~1.70 MB bajo demanda |
 | `npm run e2e:smoke` | ✅ 3/3 contra `vite preview` (login, temas, toast accesible) |
 | `npm run e2e` (suite completa) | ✅ 7/7 contra el stack WSL `http://localhost:8088` |
@@ -60,7 +64,7 @@
 |---|---|
 | `cargo fmt --all -- --check` | ✅ |
 | `cargo clippy --all-targets -- -D warnings` | ✅ Sin warnings |
-| `cargo test --all-targets` | ✅ **28 tests** (22 unitarios + 5 integración HTTP + 1 integración de logging) |
+| `cargo test --all-targets` | ✅ **35 tests** (28 unitarios + 6 integración HTTP + 1 integración de logging) |
 | `cargo build --release` | ✅ Perfil release con `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"` (2m47s en Windows local) |
 
 ### Parser .NET 10 (Podman `mcr.microsoft.com/dotnet/sdk:10.0`)

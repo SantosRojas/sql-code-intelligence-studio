@@ -165,6 +165,7 @@ const graphLight: Record<string, GraphPaletteEntry> = {
   target: { background: '#e8f8f0', border: '#5ba77c', color: '#205c3e' },
   unresolved: { background: '#fff5e5', border: '#d39a3d', color: '#805314' },
   external: { background: '#fff0ef', border: '#d47a75', color: '#8c3c38' },
+  encrypted: { background: '#fff1e4', border: '#cf8a3a', color: '#7a3f0b' },
   resolved: { background: '#f3f6fb', border: '#93a6bf', color: '#33465f' },
   leaf: { background: '#eef7f2', border: '#77a88b', color: '#315f42' },
 };
@@ -179,6 +180,7 @@ const graphDark: Record<string, GraphPaletteEntry> = {
   target: { background: '#12291f', border: '#539c77', color: '#a6dfc0' },
   unresolved: { background: '#2e2411', border: '#c3903c', color: '#efc98b' },
   external: { background: '#32191a', border: '#ce7470', color: '#f1b0ac' },
+  encrypted: { background: '#32230f', border: '#c9873a', color: '#f3c98f' },
   resolved: { background: '#182238', border: '#7f91ab', color: '#cad7ea' },
   leaf: { background: '#14261f', border: '#6a9d80', color: '#b9d9c5' },
 };

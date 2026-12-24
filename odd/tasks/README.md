@@ -11,7 +11,7 @@
 
 ## 1. Estado de cierre
 
-Las tareas `T-01` a `T-13` están implementadas y verificadas. Las únicas deudas remanentes son mejoras opcionales fuera del alcance original (ver «Deuda residual»).
+Las tareas `T-01` a `T-15` están implementadas y verificadas. Las únicas deudas remanentes son mejoras opcionales fuera del alcance original (ver «Deuda residual»).
 
 | ID | Tarea | Estado | Evidencia principal |
 | --- | --- | --- | --- |
@@ -28,6 +28,8 @@ Las tareas `T-01` a `T-13` están implementadas y verificadas. Las únicas deuda
 | [T-11](T-11-rendimiento-parser-y-backend.md) | Rendimiento y mantenibilidad del parser/backend | ✅ | `AnalysisService` dividido, getters compilados cacheados, benchmark y Coverlet con umbral |
 | [T-12](T-12-documentacion-y-adr.md) | Documentación viva y ADRs | ✅ | `docs/adr/0001`–`0007`, `README.md`, `docs/*`, fichas y plan actualizados |
 | [T-13](T-13-reduccion-recursos.md) | Reducción de consumo de recursos y optimización de contenedores | ✅ | Healthchecks 30 s/loopback, Workstation GC + gate en parser, `API_WORKER_THREADS`/`MALLOC_ARENA_MAX`/release LTO, Nginx 1 worker; plan `plan-reduccion-recursos.md` |
+| [T-14](T-14-objetos-cifrados-y-fuente-local.md) | Objetos SQL cifrados y análisis de fuente local | ✅ | `IsEncrypted`, errores `OBJECT_ENCRYPTED`/`VIEW_DEFINITION_DENIED`, grafo parcial de metadatos, UI de cifrado y modal de análisis `.sql` local; ADR 0008 |
+| [T-15](T-15-selector-hosts-permitidos.md) | Selector de hosts permitidos en la conexión | ✅ | `GET /api/sql/allowed-hosts`, desplegable de servidor con parseo de `host:puerto`, fallback manual y pruebas HTTP/Vitest |
 
 ---
 
@@ -37,11 +39,11 @@ Las tareas `T-01` a `T-13` están implementadas y verificadas. Las únicas deuda
 | --- | --- |
 | Repositorio Git con línea base | Inicializado; `.env` y artefactos fuera de tracking |
 | Instalación frontend reproducible | `web/package-lock.json` + `npm ci` |
-| Pruebas frontend | **128 pruebas en 14 archivos** (Vitest + Testing Library) |
-| Cobertura frontend | **99.57 % sentencias · 96 % ramas · 100 % funciones · 99.76 % líneas**; umbral 90 % |
+| Pruebas frontend | **137 pruebas en 15 archivos** (Vitest + Testing Library) |
+| Cobertura frontend | **99.59 % sentencias · 96.30 % ramas · 100 % funciones · 99.77 % líneas**; umbral 90 % |
 | Calidad frontend | ESLint (React Hooks + `jsx-a11y`) y build `tsc` + Vite en verde |
 | Bundle inicial frontend | ~277 kB (gzip ~88 kB); Monaco y diagramas con carga diferida |
-| Pruebas Rust | **28**: 22 unitarias + 5 integración HTTP + 1 integración de logging |
+| Pruebas Rust | **35**: 28 unitarias + 6 integración HTTP + 1 integración de logging |
 | Pruebas .NET | **77/77**; cobertura **79.01 % líneas / 75.39 % ramas**; umbral CI 75/70 |
 | E2E Playwright | **7 tests** en 5 specs; `e2e:smoke` 3/3 sin SQL; suite completa contra stack real |
 | Correlación | `X-Request-Id`/`traceparent` de Nginx a API y parser |

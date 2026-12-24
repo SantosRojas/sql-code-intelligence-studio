@@ -21,7 +21,7 @@ export default function DependencyGraphView({
   const nodes = useMemo(() => graph?.nodes.map((node) => ({
     id: node.id,
     title: node.name,
-    subtitle: `${node.kind} · profundidad ${node.depth}`,
+    subtitle: `${node.status === 'encrypted' ? 'cifrado' : node.kind} · profundidad ${node.depth}`,
     kind: node.kind,
     status: node.status,
   })) ?? [], [graph]);
@@ -29,7 +29,7 @@ export default function DependencyGraphView({
     id: edge.id,
     source: edge.source,
     target: edge.target,
-    label: `${edge.kind} · L${edge.line}`,
+    label: edge.kind === 'metadata' ? 'metadatos' : `${edge.kind} · L${edge.line}`,
   })) ?? [], [graph]);
 
   if (loading) {
@@ -66,13 +66,14 @@ export default function DependencyGraphView({
         theme={theme}
         emptyTitle="No hay dependencias visualizables"
         emptyDescription="No se encontraron referencias estáticas adicionales."
-        footer="Las tablas y sinónimos se muestran como hojas. Los objetos externos, no resueltos o sin definición quedan identificados; SQL dinámico puede ocultar relaciones."
+        footer="Las tablas y sinónimos se muestran como hojas. Los objetos externos, no resueltos o cifrados quedan identificados; SQL dinámico puede ocultar relaciones."
         onEdgeClick={(edgeId) => {
           const edge = graph.edges.find((item) => item.id === edgeId);
           if (edge) onEdgeSelect?.(edge.line);
         }}
       />
       {graph.notes.length > 0 && <div className="graph-notes">{graph.notes.map((note, index) => <p key={index}>{note}</p>)}</div>}
+      {graph.isPartial && <div className="graph-warning" role="status">Grafo parcial: incluye objetos cifrados o referencias que no se pudieron expandir desde el texto T-SQL.</div>}
       {graph.truncated && <div className="graph-warning">El grafo se truncó al alcanzar el límite configurado de nodos.</div>}
     </div>
   );

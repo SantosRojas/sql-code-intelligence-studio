@@ -14,7 +14,7 @@ Las respuestas de error usan el contrato uniforme:
 { "code": "INVALID_INPUT", "message": "El campo ... es obligatorio." }
 ```
 
-Códigos HTTP y ejemplos de `code`: `400 INVALID_INPUT`/`EMPTY_SQL`/`UNSUPPORTED_COMPATIBILITY_LEVEL`/`SQL_TOO_LARGE`, `401 UNAUTHORIZED`, `403 HOST_NOT_ALLOWED`, `404 OBJECT_NOT_FOUND`/`DEFINITION_UNAVAILABLE`, `413 SQL_TOO_LARGE`, `422 UNPROCESSABLE_ENTITY`, `429 RATE_LIMITED` (con cabecera `Retry-After`), `502 SQL_UNAVAILABLE`/`PARSER_UNAVAILABLE` y `504 PARSER_TIMEOUT`/`SQL_TIMEOUT`/`DEPENDENCY_EXPLORATION_TIMEOUT`/`REQUEST_TIMEOUT`. Los detalles internos del driver o del parser solo se registran sanitizados; nunca se devuelven al cliente.
+Códigos HTTP y ejemplos de `code`: `400 INVALID_INPUT`/`EMPTY_SQL`/`UNSUPPORTED_COMPATIBILITY_LEVEL`/`SQL_TOO_LARGE`, `401 UNAUTHORIZED`, `403 HOST_NOT_ALLOWED`, `404 OBJECT_NOT_FOUND`, `413 SQL_TOO_LARGE`, `422 OBJECT_ENCRYPTED`/`VIEW_DEFINITION_DENIED`/`DEFINITION_UNAVAILABLE`/`UNPROCESSABLE_ENTITY`, `429 RATE_LIMITED` (con cabecera `Retry-After`), `502 SQL_UNAVAILABLE`/`PARSER_UNAVAILABLE` y `504 PARSER_TIMEOUT`/`SQL_TIMEOUT`/`DEPENDENCY_EXPLORATION_TIMEOUT`/`REQUEST_TIMEOUT`. Los detalles internos del driver o del parser solo se registran sanitizados; nunca se devuelven al cliente.
 
 Cabeceras de correlación: si el cliente envía un `X-Request-Id` UUID válido se conserva; en caso contrario se genera uno. La API lo devuelve en la respuesta y lo reenvía al parser junto con `traceparent`.
 
@@ -37,6 +37,14 @@ Métricas Prometheus de la API (solicitudes, latencia, operaciones SQL, errores 
 ## GET `/api/auth/check`
 
 Valida el token. Respuesta: `{ "authenticated": true }`.
+
+## GET `/api/sql/allowed-hosts`
+
+Devuelve los hosts configurados en `SQL_ALLOWED_HOSTS` para poblar el selector de servidor de la UI. Requiere token; no incluye credenciales ni abre conexiones SQL.
+
+```json
+{ "hosts": ["sql01.internal", "172.0.1.156:1433"] }
+```
 
 ## POST `/api/sql/test`
 
@@ -67,9 +75,15 @@ Acepta los campos de conexión anteriores y:
 
 `objectType`: `all`, `procedure`, `view` o `function`.
 
+Cada elemento incluye `schemaName`, `objectName`, `objectType`, `typeDescription` e `isEncrypted` (booleano calculado con `OBJECTPROPERTYEX(..., 'IsEncrypted')`).
+
 ## POST `/api/sql/object`
 
-Acepta conexión, `schemaName` y `objectName`. Devuelve la definición. Si el objeto usa `WITH ENCRYPTION` o el usuario carece de `VIEW DEFINITION`, la definición puede no estar disponible.
+Acepta conexión, `schemaName` y `objectName`. Devuelve la definición e `isEncrypted`. Si el objeto usa `WITH ENCRYPTION` o el usuario carece de `VIEW DEFINITION`, la definición no está disponible y la API responde `422` con:
+
+- `OBJECT_ENCRYPTED`: el objeto está cifrado; SQL Server no expone su definición. El mensaje orienta a recuperar el código fuente desde control de versiones, SSDT o un DACPAC, o analizar un archivo `.sql` local.
+- `VIEW_DEFINITION_DENIED`: el usuario no tiene permiso `VIEW DEFINITION` sobre el objeto.
+- `DEFINITION_UNAVAILABLE`: no existe una definición T-SQL disponible (por ejemplo, un módulo CLR).
 
 ## POST `/api/analyze`
 
@@ -172,4 +186,6 @@ Requiere los campos de conexión y el objeto raíz. Parámetros opcionales:
 
 Límites de seguridad: profundidad máxima 6 y máximo 150 nodos, incluso si el cliente solicita valores superiores. El valor por defecto es profundidad 3 y 60 nodos. El recorrido reutiliza una única conexión SQL por solicitud, resuelve objetos en la base actual y evita seguir referencias a otros servidores o bases de datos. Las tablas y sinónimos se representan como hojas; procedimientos, vistas y funciones con definición disponible pueden analizarse recursivamente. Las funciones escalares definidas por el usuario con nombre de esquema se incluyen cuando ScriptDom reconoce un `MultiPartIdentifierCallTarget`.
 
-Cada nodo expone `kind`, `depth` y `status` (`root`, `resolved`, `leaf`, `unresolved` o `external`). Cada arista incluye la clase de dependencia y la línea de origen. `truncated` indica si se alcanzó el límite de nodos. La API cancela el recorrido si supera 90 segundos y devuelve HTTP 504. Las referencias sin esquema se resuelven siguiendo el esquema predeterminado de la sesión y, después, `dbo`; si no se encuentra en esos esquemas, quedan como no resueltas. Esta regla aproxima la resolución habitual de nombres de SQL Server y evita escoger arbitrariamente objetos homónimos de otros esquemas.
+Cada nodo expone `kind`, `depth` y `status` (`root`, `resolved`, `leaf`, `unresolved`, `external` o `encrypted`). Cada arista incluye la clase de dependencia y la línea de origen; las aristas obtenidas de metadatos usan `kind: "metadata"` y `line: 0`. `truncated` indica si se alcanzó el límite de nodos e `isPartial` indica que el grafo no es completo (por ejemplo, porque contiene un objeto cifrado). La API cancela el recorrido si supera 90 segundos y devuelve HTTP 504. Las referencias sin esquema se resuelven siguiendo el esquema predeterminado de la sesión y, después, `dbo`; si no se encuentra en esos esquemas, quedan como no resueltas. Esta regla aproxima la resolución habitual de nombres de SQL Server y evita escoger arbitrariamente objetos homónimos de otros esquemas.
+
+Si un nodo dependiente está cifrado, se muestra como hoja opaca con estado `encrypted` y el grafo se marca `isPartial: true`. Si el objeto raíz está cifrado, el endpoint no falla: construye un grafo parcial de un nivel con `sys.sql_expression_dependencies`, sin líneas de origen ni expansión recursiva, y lo documenta en `notes`. El análisis del texto T-SQL no se sustituye por esos metadatos.

@@ -133,6 +133,18 @@ describe('theme palettes', () => {
     expect(graphPalettes.dark).toBeDefined();
     expect(graphPalette('light', 'root')).toEqual(graphPalettes.light.root);
     expect(graphPalette('dark', 'procedure')).toEqual(graphPalettes.dark.procedure);
+    expect(graphPalette('light', 'encrypted')).toEqual({
+      background: '#fff1e4',
+      border: '#cf8a3a',
+      color: '#7a3f0b',
+    });
+    expect(graphPalette('dark', 'encrypted')).toEqual({
+      background: '#32230f',
+      border: '#c9873a',
+      color: '#f3c98f',
+    });
+    expect(graphPalette('light', 'encrypted')).not.toEqual(graphPalette('light', 'unresolved'));
+    expect(graphPalette('dark', 'encrypted')).not.toEqual(graphPalette('dark', 'unresolved'));
     expect(graphPalette('light', 'unknown')).toEqual(graphPalettes.light.source);
     expect(graphPalette('dark', undefined)).toEqual(graphPalettes.dark.source);
   });

@@ -1,9 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertCircle, ArrowDownToLine, ArrowLeftRight, Braces, Check, ChevronDown, ChevronsLeft,
   CircleHelp, Code2, Columns2, Copy, Database, FileCode2, FileSearch, KeyRound, Layers3,
   LockKeyhole, LogOut, Maximize2, Minimize2, Network, RefreshCw, Search, Server, Settings2,
-  ShieldCheck, Table2, Workflow,
+  ShieldCheck, Table2, Workflow, X,
 } from 'lucide-react';
 import ThemeToggle from './components/ThemeToggle';
 import ToastBanner, { type Notice } from './components/ToastBanner';
@@ -13,11 +13,14 @@ import WorkspaceTabs, {
   type TabKey,
 } from './components/WorkspaceTabs';
 import {
-  analyzeSql, checkAccess, clearAccessToken, exploreDependencyGraph, getAccessToken, getObject,
-  isApiError, onUnauthorized, searchObjects, setAccessToken, testConnection,
+  analyzeSql, checkAccess, clearAccessToken, exploreDependencyGraph, getAccessToken,
+  getAllowedHosts, getObject, isApiError, onUnauthorized, searchObjects, setAccessToken,
+  testConnection,
 } from './lib/api';
 import {
-  COMPATIBILITY_OPTIONS, compatibilityFromProductVersion, objectKindLabel, objectKindTone,
+  COMPATIBILITY_OPTIONS, compatibilityFromProductVersion, createLocalSqlObject,
+  isUnavailableDefinitionCode, matchingAllowedHost, objectKindLabel, objectKindTone,
+  parseAllowedHostEntry,
 } from './lib/sqlMetadata';
 import { useCodeFlowSync } from './hooks/useCodeFlowSync';
 import { useSidebarCollapsed } from './hooks/useSidebarCollapsed';
@@ -53,6 +56,14 @@ function errorMessageOrFallback(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+interface UnavailableObject {
+  schemaName: string;
+  objectName: string;
+  typeDescription: string;
+  code: string;
+  message: string;
+}
+
 export default function App() {
   const [accessToken, setToken] = useState(getAccessToken());
   const [authChecked, setAuthChecked] = useState(false);
@@ -77,6 +88,14 @@ export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [copied, setCopied] = useState(false);
   const [showConnection, setShowConnection] = useState(true);
+  const [unavailableObject, setUnavailableObject] = useState<UnavailableObject | null>(null);
+  const [localSqlOpen, setLocalSqlOpen] = useState(false);
+  const [localSqlText, setLocalSqlText] = useState('');
+  const [localSqlFileName, setLocalSqlFileName] = useState('');
+  const [localSqlError, setLocalSqlError] = useState('');
+  const [localSqlAnalyzing, setLocalSqlAnalyzing] = useState(false);
+  const [allowedHosts, setAllowedHosts] = useState<string[]>([]);
+  const [allowedHostsError, setAllowedHostsError] = useState('');
 
   const analysisRequestRef = useRef(0);
   const dependencyRequestRef = useRef(0);
@@ -143,6 +162,14 @@ export default function App() {
     setAnalysis(null);
     setDependencyGraph(null);
     setNotice(null);
+    setUnavailableObject(null);
+    setLocalSqlOpen(false);
+    setLocalSqlAnalyzing(false);
+    setLocalSqlError('');
+    setLocalSqlText('');
+    setLocalSqlFileName('');
+    setAllowedHosts([]);
+    setAllowedHostsError('');
     resetFlowSync();
     setConnectionForm((current) => ({ ...current, password: '' }));
   }, [abortAllRequests, resetFlowSync]);
@@ -201,13 +228,110 @@ export default function App() {
   }, [accessToken]);
 
   useEffect(() => {
+    if (!accessToken || !authChecked) {
+      setAllowedHosts([]);
+      setAllowedHostsError('');
+      return;
+    }
+    const controller = new AbortController();
+    getAllowedHosts(controller.signal)
+      .then((hosts) => {
+        if (controller.signal.aborted) return;
+        setAllowedHosts(hosts);
+        setAllowedHostsError('');
+        setConnectionForm((current) => {
+          if (current.host.trim() || hosts.length === 0) return current;
+          const parsed = parseAllowedHostEntry(hosts[0]);
+          return { ...current, host: parsed.host, port: parsed.port ?? current.port };
+        });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || (isApiError(error) && error.isAborted)) return;
+        setAllowedHosts([]);
+        setAllowedHostsError('No se pudo cargar la lista de hosts permitidos; escribe uno manualmente.');
+      });
+    return () => controller.abort();
+  }, [accessToken, authChecked]);
+
+  useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 5000);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  useEffect(() => {
+    if (!localSqlOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLocalSqlOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [localSqlOpen]);
+
   const updateConnectionField = <K extends keyof SqlConnection>(key: K, value: SqlConnection[K]) => {
     setConnectionForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const openLocalSqlDialog = () => {
+    setLocalSqlError('');
+    setNotice(null);
+    setLocalSqlOpen(true);
+  };
+
+  const handleLocalSqlFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setLocalSqlError('');
+    try {
+      const text = await file.text();
+      setLocalSqlText(text);
+      setLocalSqlFileName(file.name);
+    } catch {
+      setLocalSqlError('No se pudo leer el archivo seleccionado.');
+    }
+  };
+
+  const analyzeLocalSql = async (event: FormEvent) => {
+    event.preventDefault();
+    const sql = localSqlText;
+    if (!sql.trim()) {
+      setLocalSqlError('Selecciona un archivo .sql o pega el código T-SQL a analizar.');
+      return;
+    }
+    abortAnalysisRequest();
+    abortDependencyRequest();
+    const requestId = analysisRequestRef.current;
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
+    setLocalSqlAnalyzing(true);
+    setLocalSqlError('');
+    try {
+      const result = await analyzeSql(sql, compatibilityLevel, controller.signal);
+      if (requestId !== analysisRequestRef.current) return;
+      const localObject = createLocalSqlObject(localSqlFileName, sql);
+      setUnavailableObject(null);
+      setActiveObject(localObject);
+      setAnalysis(result);
+      setDependencyGraph(null);
+      setLocalSqlOpen(false);
+      setActiveTab((current) => (current === 'split' ? 'split' : 'code'));
+      resetFlowSync();
+      setNotice({
+        type: result.isValid ? 'info' : 'error',
+        message: result.isValid
+          ? 'Fuente local analizada sin consultar SQL Server.'
+          : 'Fuente local analizada con diagnósticos; revisa el panel de errores.',
+      });
+    } catch (error) {
+      if (requestId === analysisRequestRef.current) {
+        setLocalSqlError(errorMessageOrFallback(error, 'No se pudo analizar la fuente local.'));
+      }
+    } finally {
+      if (requestId === analysisRequestRef.current) {
+        analysisAbortRef.current = null;
+        setLocalSqlAnalyzing(false);
+      }
+    }
   };
 
   const unlock = async (event: FormEvent) => {
@@ -272,6 +396,7 @@ export default function App() {
     setActiveObject(null);
     setAnalysis(null);
     setDependencyGraph(null);
+    setUnavailableObject(null);
     setConnecting(true);
     setNotice(null);
     try {
@@ -286,6 +411,7 @@ export default function App() {
       setActiveObject(null);
       setAnalysis(null);
       setDependencyGraph(null);
+      setUnavailableObject(null);
       setNotice({ type: 'success', message: `Conexión establecida con ${result.serverName || result.databaseName}.` });
       setShowConnection(false);
       await loadObjects(establishedConnection, searchText, objectFilter);
@@ -320,6 +446,7 @@ export default function App() {
     setActiveTab((current) => (current === 'split' ? 'split' : 'code'));
     resetFlowSync();
     setActiveObject(null);
+    setUnavailableObject(null);
     setAnalysis(null);
     setDependencyGraph(null);
     try {
@@ -336,7 +463,17 @@ export default function App() {
       if (requestId === analysisRequestRef.current) setAnalysis(result);
     } catch (error) {
       if (requestId === analysisRequestRef.current) {
-        reportErrorNotice(error, 'No se pudo recuperar o analizar el objeto.');
+        if (isApiError(error) && isUnavailableDefinitionCode(error.code)) {
+          setUnavailableObject({
+            schemaName: summary.schemaName,
+            objectName: summary.objectName,
+            typeDescription: summary.typeDescription,
+            code: error.code,
+            message: error.message,
+          });
+        } else {
+          reportErrorNotice(error, 'No se pudo recuperar o analizar el objeto.');
+        }
       }
     } finally {
       if (requestId === analysisRequestRef.current) {
@@ -412,25 +549,25 @@ export default function App() {
     setNotice({ type: 'info', message: 'Exploración de dependencias cancelada.' });
   }, [abortDependencyRequest]);
 
-  const openDependencyMap = async () => {
-    setActiveTab('dependency-map');
-    if (!connection || !activeObject || dependencyGraph || exploringDependencies) return;
+  const loadDependencyGraph = async (
+    target: { schemaName: string; objectName: string },
+    compatibility: number,
+  ) => {
+    if (!connection || exploringDependencies) return;
     abortDependencyRequest();
     const requestId = dependencyRequestRef.current;
     const controller = new AbortController();
     dependencyAbortRef.current = controller;
     const selectedConnection = { ...connection };
-    const selectedObject = { ...activeObject };
-    const selectedCompatibility = compatibilityLevel;
     setExploringDependencies(true);
     try {
       const graph = await exploreDependencyGraph(
         selectedConnection,
-        selectedObject.schemaName,
-        selectedObject.objectName,
+        target.schemaName,
+        target.objectName,
         3,
         60,
-        selectedCompatibility,
+        compatibility,
         controller.signal,
       );
       if (requestId === dependencyRequestRef.current) setDependencyGraph(graph);
@@ -446,8 +583,32 @@ export default function App() {
     }
   };
 
+  const openDependencyMap = async () => {
+    if (!connection || !activeObject || activeObject.isLocal) return;
+    setActiveTab('dependency-map');
+    if (dependencyGraph || exploringDependencies) return;
+    await loadDependencyGraph(activeObject, compatibilityLevel);
+  };
+
+  const openEncryptedDependencies = async () => {
+    if (
+      !connection
+      || !unavailableObject
+      || unavailableObject.code !== 'OBJECT_ENCRYPTED'
+      || exploringDependencies
+    ) {
+      return;
+    }
+    setDependencyGraph(null);
+    await loadDependencyGraph(unavailableObject, compatibilityLevel);
+  };
+
   const handleSelectTab = (tab: TabKey) => {
     if (tab === 'dependency-map') {
+      if (activeObject?.isLocal) {
+        setNotice({ type: 'info', message: 'La exploración recursiva requiere un objeto recuperado de SQL Server.' });
+        return;
+      }
       void openDependencyMap();
       return;
     }
@@ -499,6 +660,11 @@ export default function App() {
     };
   }, [analysis]);
 
+  const selectedAllowedHost = useMemo(
+    () => matchingAllowedHost(allowedHosts, connectionForm.host, connectionForm.port),
+    [allowedHosts, connectionForm.host, connectionForm.port],
+  );
+
   if (!authChecked) {
     return <div className="boot-screen"><div className="brand-mark"><Database size={25} /></div><span>Iniciando SQL Intelligence Studio…</span></div>;
   }
@@ -527,7 +693,7 @@ export default function App() {
   const editorPanel = activeObject ? (
     <div className="editor-panel">
       <div className="editor-toolbar">
-        <span><span className="file-dot" /> {activeObject.schemaName}.{activeObject.objectName}.sql</span>
+        <span><span className="file-dot" /> {activeObject.isLocal ? `${activeObject.objectName}.sql` : `${activeObject.schemaName}.${activeObject.objectName}.sql`}</span>
         <span className="editor-toolbar-meta">
           {selectedFlowNode ? (
             <>
@@ -579,6 +745,7 @@ export default function App() {
             <button className="rail-button" type="button" onClick={() => { setSidebarCollapsed(false); setShowConnection(true); }} title="Conexión SQL" aria-label="Abrir conexión SQL"><Server size={17} /></button>
             {connectionInfo && <span className="rail-status" title={`Conectado a ${connectionInfo.databaseName}`} aria-label="Sesión SQL activa"><span /></span>}
             <button className="rail-button" type="button" onClick={() => setSidebarCollapsed(false)} title="Explorador de objetos" aria-label="Expandir explorador de objetos"><Search size={17} /></button>
+            <button className="rail-button" type="button" onClick={() => { setSidebarCollapsed(false); openLocalSqlDialog(); }} title="Analizar archivo .sql local" aria-label="Analizar archivo .sql local"><FileCode2 size={17} /></button>
             <div className="rail-spacer" />
             <button className="rail-button" type="button" onClick={logout} title="Cerrar sesión" aria-label="Cerrar sesión"><LogOut size={17} /></button>
           </>
@@ -600,7 +767,28 @@ export default function App() {
           </div>
         ) : (
           <form className="connection-form" onSubmit={connectToSql}>
-            <label>Servidor o IP<input value={connectionForm.host} onChange={(event) => updateConnectionField('host', event.target.value)} placeholder="172.0.1.156" required /></label>
+            <label>Servidor o IP
+              {allowedHosts.length > 0 ? (
+                <select
+                  value={selectedAllowedHost}
+                  onChange={(event) => {
+                    const parsed = parseAllowedHostEntry(event.target.value);
+                    setConnectionForm((current) => ({
+                      ...current,
+                      host: parsed.host,
+                      port: parsed.port ?? current.port,
+                    }));
+                  }}
+                  required
+                >
+                  {selectedAllowedHost === '' && <option value="" disabled>Selecciona un host permitido</option>}
+                  {allowedHosts.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+                </select>
+              ) : (
+                <input value={connectionForm.host} onChange={(event) => updateConnectionField('host', event.target.value)} placeholder="172.0.1.156" required />
+              )}
+            </label>
+            {allowedHostsError && <div className="connection-hosts-note" role="status">{allowedHostsError}</div>}
             <div className="field-row">
               <label>Puerto<input type="number" min={1} max={65535} value={connectionForm.port} onChange={(event) => updateConnectionField('port', Number(event.target.value))} required /></label>
               <label>Base de datos<input value={connectionForm.database} onChange={(event) => updateConnectionField('database', event.target.value)} placeholder="MiBase" required /></label>
@@ -636,6 +824,7 @@ export default function App() {
                   <button type="button" key={`${item.schemaName}.${item.objectName}`} className={isActive ? 'object-item active' : 'object-item'} onClick={() => void selectObject(item)}>
                     <span className={`object-icon ${objectKindTone(item.typeDescription)}`}>{objectKindIcon(item.typeDescription)}</span>
                     <span className="object-copy"><strong>{item.objectName}</strong><small>{item.schemaName} · {objectKindLabel(item.typeDescription)}</small></span>
+                    {item.isEncrypted && <span className="encrypted-badge" title="Objeto cifrado con WITH ENCRYPTION"><LockKeyhole size={11} aria-hidden="true" />Cifrado</span>}
                     {isActive && <span className="active-dot" />}
                   </button>
                 );
@@ -644,6 +833,13 @@ export default function App() {
           </>
         )}
         {!connection && <div className="explorer-empty"><FileSearch size={19} /><span>Conecta una base de datos para explorar sus procedimientos, vistas y funciones.</span></div>}
+
+        <div className="sidebar-divider" />
+        <div className="sidebar-section-label">FUENTE LOCAL</div>
+        <button type="button" className="local-source-button" onClick={openLocalSqlDialog}>
+          <FileCode2 size={15} aria-hidden="true" />
+          <span><strong>Analizar archivo .sql</strong><small>Pega T-SQL o abre un archivo local</small></span>
+        </button>
 
         <div className="sidebar-bottom">
           <div className="read-only-tag"><ShieldCheck size={14} /> Modo de solo lectura</div>
@@ -655,7 +851,7 @@ export default function App() {
 
       <main className="workspace">
         <header className="topbar">
-          <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{activeObject ? `${activeObject.schemaName}.${activeObject.objectName}` : 'Explorador SQL'}</strong></div>
+          <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{activeObject ? `${activeObject.schemaName}.${activeObject.objectName}` : unavailableObject ? `${unavailableObject.schemaName}.${unavailableObject.objectName}` : 'Explorador SQL'}</strong></div>
           <div className="topbar-right">
             <div className="security-status"><ShieldCheck size={15} /> Solo lectura</div>
             <ThemeToggle value={themePreference} onChange={changeTheme} />
@@ -665,7 +861,55 @@ export default function App() {
 
         <ToastBanner notice={notice} onDismiss={() => setNotice(null)} />
 
-        {!activeObject ? (
+        {!activeObject && unavailableObject ? (
+          <div className="unavailable-workspace">
+            <div className="unavailable-panel">
+              <div className="unavailable-icon"><LockKeyhole size={24} aria-hidden="true" /></div>
+              <div className="eyebrow">OBJETO SIN DEFINICIÓN DISPONIBLE</div>
+              <h1>{unavailableObject.schemaName}.{unavailableObject.objectName}</h1>
+              <p className="unavailable-kind">{objectKindLabel(unavailableObject.typeDescription)} · {unavailableObject.typeDescription}</p>
+              <p className="unavailable-message">{unavailableObject.message}</p>
+              {unavailableObject.code === 'OBJECT_ENCRYPTED' && (
+                <ul className="unavailable-guidance">
+                  <li>SQL Server no expone la definición de procedimientos, vistas o funciones creados con <code>WITH ENCRYPTION</code>.</li>
+                  <li>Recupera el código fuente desde control de versiones, SSDT o un DACPAC, o recrea el objeto sin cifrado mediante un cambio controlado.</li>
+                  <li>Si tienes el archivo <code>.sql</code>, analízalo localmente con el parser sin consultar SQL Server.</li>
+                </ul>
+              )}
+              {unavailableObject.code === 'VIEW_DEFINITION_DENIED' && (
+                <ul className="unavailable-guidance">
+                  <li>Solicita al administrador de SQL Server el permiso <code>VIEW DEFINITION</code> sobre la base o el objeto.</li>
+                  <li>Mientras tanto, puedes analizar el código fuente local si está disponible en un archivo <code>.sql</code>.</li>
+                </ul>
+              )}
+              <div className="unavailable-actions">
+                {unavailableObject.code === 'OBJECT_ENCRYPTED' && connection && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => void openEncryptedDependencies()}
+                    disabled={exploringDependencies}
+                  >
+                    {exploringDependencies ? <><span className="spinner dark" /> Explorando…</> : <>Ver dependencias parciales <Layers3 size={15} /></>}
+                  </button>
+                )}
+                <button type="button" className="primary-button" onClick={openLocalSqlDialog}><FileCode2 size={16} /> Analizar archivo .sql local</button>
+              </div>
+            </div>
+            {(exploringDependencies || dependencyGraph) && (
+              <section className="unavailable-graph" aria-label="Dependencias parciales del objeto cifrado">
+                <Suspense fallback={<PanelLoading label="Cargando mapa de dependencias…" />}>
+                  <DependencyGraphView
+                    graph={dependencyGraph}
+                    loading={exploringDependencies}
+                    theme={resolvedTheme}
+                    onCancel={cancelDependencyExploration}
+                  />
+                </Suspense>
+              </section>
+            )}
+          </div>
+        ) : !activeObject ? (
           <div className="welcome-area">
             <div className="welcome-kicker"><span className="pulse-dot" /> SQL SERVER · T-SQL ANALYSIS</div>
             <h1>Comprende tu código SQL.<br /><em>Visualiza lo que sucede.</em></h1>
@@ -682,7 +926,7 @@ export default function App() {
         ) : (
           <div ref={workspaceRef} className={isViewFullscreen ? 'object-workspace fullscreen-view' : 'object-workspace'}>
             <div className="object-titlebar">
-              <div className="object-title-main"><div className="object-title-icon">{objectKindIcon(activeObject.typeDescription)}</div><div><div className="object-eyebrow">{objectKindLabel(activeObject.typeDescription).toUpperCase()} · {activeObject.schemaName}</div><h1>{activeObject.objectName}</h1><span>{activeObject.typeDescription} {activeObject.modifyDate ? `· Modificado ${new Date(activeObject.modifyDate).toLocaleString()}` : ''}</span></div></div>
+              <div className="object-title-main"><div className="object-title-icon">{objectKindIcon(activeObject.typeDescription)}</div><div><div className="object-eyebrow">{activeObject.isLocal ? 'FUENTE LOCAL' : `${objectKindLabel(activeObject.typeDescription).toUpperCase()} · ${activeObject.schemaName}`}</div><h1>{activeObject.objectName}</h1><span>{activeObject.isLocal ? 'Código analizado localmente · no recuperado de SQL Server' : activeObject.typeDescription} {activeObject.modifyDate ? `· Modificado ${new Date(activeObject.modifyDate).toLocaleString()}` : ''}</span></div></div>
               <div className="object-actions">
                 <label className="compat-select"><span>Parser</span><select value={compatibilityLevel} onChange={(event) => void changeCompatibility(Number(event.target.value))}>{COMPATIBILITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><ChevronDown size={13} /></label>
                 <button type="button" className="icon-button" onClick={() => void reanalyze()} disabled={analyzing} title="Volver a analizar" aria-label="Volver a analizar">{analyzing ? <span className="spinner dark" /> : <RefreshCw size={16} />}</button>
@@ -692,7 +936,7 @@ export default function App() {
               </div>
             </div>
             <div className="analysis-summary">
-              <div><span className={`summary-status ${analysis?.isValid ? 'valid' : 'warning'}`} />{analyzing ? 'Analizando T-SQL…' : analysis ? (analysis.isValid ? 'Sintaxis analizada' : 'Análisis con diagnósticos') : 'Código recuperado'}</div>
+              <div><span className={`summary-status ${analysis?.isValid ? 'valid' : 'warning'}`} />{analyzing ? 'Analizando T-SQL…' : analysis ? (analysis.isValid ? 'Sintaxis analizada' : 'Análisis con diagnósticos') : (activeObject.isLocal ? 'Fuente local analizada' : 'Código recuperado')}</div>
               <span><Braces size={14} /> {analysis?.nodes.length ?? '—'} nodos</span>
               <span><Workflow size={14} /> {analysis?.edges.length ?? '—'} conexiones</span>
               <span><Network size={14} /> {analysis?.dependencies.length ?? '—'} dependencias</span>
@@ -750,9 +994,9 @@ export default function App() {
               ) : activeTab === 'dependencies' ? (
                 <div className="dependencies-panel">
                   <div className="dependency-intro">
-                    <div><h2>Objetos relacionados</h2><p>Referencias directas reconocidas durante el análisis estático del AST.</p></div>
+                    <div><h2>Objetos relacionados</h2><p>{activeObject.isLocal ? 'Referencias detectadas en la fuente local. La exploración recursiva contra SQL Server no está disponible para fuentes locales.' : 'Referencias directas reconocidas durante el análisis estático del AST.'}</p></div>
                     <div className="dependency-intro-actions">
-                      <button type="button" className="secondary-action" onClick={() => void openDependencyMap()} disabled={exploringDependencies}>{exploringDependencies ? 'Explorando…' : 'Explorar recursivamente'} <Layers3 size={14} /></button>
+                      <button type="button" className="secondary-action" onClick={() => void openDependencyMap()} disabled={exploringDependencies || activeObject.isLocal} title={activeObject.isLocal ? 'Disponible solo para objetos recuperados de SQL Server' : undefined}>{exploringDependencies ? 'Explorando…' : 'Explorar recursivamente'} <Layers3 size={14} /></button>
                       {exploringDependencies && (
                         <button type="button" className="cancel-action" onClick={cancelDependencyExploration}>Cancelar</button>
                       )}
@@ -787,6 +1031,51 @@ export default function App() {
         )}
         <footer className="statusbar"><span><span className="status-light" /> {connectionInfo ? 'Sesión SQL activa' : 'Sin conexión SQL'}</span><span>SQL Intelligence Studio <b>0.3.0</b></span></footer>
       </main>
+
+      {localSqlOpen && (
+        <div className="modal-backdrop" role="presentation">
+          <form
+            className="local-source-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="local-sql-dialog-title"
+            onSubmit={(event) => void analyzeLocalSql(event)}
+          >
+            <div className="local-source-header">
+              <div>
+                <div className="eyebrow">ANÁLISIS SIN SQL SERVER</div>
+                <h2 id="local-sql-dialog-title">Analizar fuente SQL local</h2>
+              </div>
+              <button type="button" className="icon-button" onClick={() => setLocalSqlOpen(false)} aria-label="Cerrar"><X size={16} /></button>
+            </div>
+            <p className="local-source-hint">Abre un archivo <code>.sql</code> o pega el T-SQL. Se envía solo a <code>/api/analyze</code>; no se consulta SQL Server y el texto no se guarda en el servidor.</p>
+            <label className="local-source-file">
+              <span><FileCode2 size={15} aria-hidden="true" /> Archivo .sql</span>
+              <input type="file" accept=".sql,.txt,text/plain,application/sql" onChange={(event) => void handleLocalSqlFile(event)} />
+            </label>
+            {localSqlFileName && <div className="local-source-filename">Archivo seleccionado: <strong>{localSqlFileName}</strong></div>}
+            <label className="local-source-text-label" htmlFor="local-sql-text">Código T-SQL</label>
+            <textarea
+              id="local-sql-text"
+              className="local-source-text"
+              value={localSqlText}
+              onChange={(event) => setLocalSqlText(event.target.value)}
+              placeholder="CREATE PROCEDURE dbo.demo AS ..."
+              rows={12}
+              spellCheck={false}
+            />
+            <div className="local-source-meta">
+              <label className="compat-select"><span>Parser</span><select value={compatibilityLevel} onChange={(event) => setCompatibilityLevel(Number(event.target.value))}>{COMPATIBILITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><ChevronDown size={13} /></label>
+              <span>{localSqlText.length.toLocaleString('es')} caracteres</span>
+            </div>
+            {localSqlError && <div className="inline-error" role="alert"><AlertCircle size={15} />{localSqlError}</div>}
+            <div className="local-source-actions">
+              <button type="button" className="secondary-button" onClick={() => setLocalSqlOpen(false)} disabled={localSqlAnalyzing}>Cancelar</button>
+              <button type="submit" className="primary-button" disabled={localSqlAnalyzing || !localSqlText.trim()}>{localSqlAnalyzing ? <><span className="spinner" /> Analizando…</> : <><Code2 size={15} /> Analizar fuente local</>}</button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

@@ -53,6 +53,7 @@ pub struct SqlObjectSummary {
     pub object_name: String,
     pub object_type: String,
     pub type_description: String,
+    pub is_encrypted: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -62,6 +63,7 @@ pub struct SqlObjectDefinition {
     pub object_name: String,
     pub object_type: String,
     pub type_description: String,
+    pub is_encrypted: bool,
     pub definition: String,
     pub modify_date: Option<String>,
 }
@@ -124,6 +126,7 @@ pub struct DependencyGraphResponse {
     pub edges: Vec<DependencyGraphEdge>,
     pub max_depth: usize,
     pub truncated: bool,
+    pub is_partial: bool,
     pub notes: Vec<String>,
 }
 
@@ -133,7 +136,10 @@ fn default_compatibility_level() -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{AnalyzeRequest, ExploreDependenciesRequest, SearchObjectsRequest};
+    use super::{
+        AnalyzeRequest, DependencyGraphResponse, ExploreDependenciesRequest, SearchObjectsRequest,
+        SqlObjectSummary,
+    };
 
     #[test]
     fn search_request_flattens_connection_fields() {
@@ -183,5 +189,34 @@ mod tests {
         assert_eq!(request.object_name, "sp_Root");
         assert_eq!(request.max_depth, Some(4));
         assert_eq!(request.max_nodes, Some(90));
+    }
+
+    #[test]
+    fn object_summary_exposes_encryption_flag_in_camel_case() {
+        let summary = SqlObjectSummary {
+            schema_name: "dbo".into(),
+            object_name: "sp_Secreto".into(),
+            object_type: "P".into(),
+            type_description: "SQL_STORED_PROCEDURE".into(),
+            is_encrypted: true,
+        };
+        let value = serde_json::to_value(summary).expect("serializable summary");
+        assert_eq!(value["isEncrypted"], true);
+        assert_eq!(value["schemaName"], "dbo");
+    }
+
+    #[test]
+    fn dependency_graph_exposes_partial_flag() {
+        let response = DependencyGraphResponse {
+            root_id: "object:dbo.sp_secreto".into(),
+            nodes: vec![],
+            edges: vec![],
+            max_depth: 1,
+            truncated: false,
+            is_partial: true,
+            notes: vec![],
+        };
+        let value = serde_json::to_value(response).expect("serializable graph");
+        assert_eq!(value["isPartial"], true);
     }
 }

@@ -32,6 +32,7 @@ use crate::{
 pub fn build_router(state: AppState) -> Result<Router> {
     let protected_api = Router::new()
         .route("/auth/check", get(handlers::auth_check))
+        .route("/sql/allowed-hosts", get(handlers::allowed_hosts))
         .route("/sql/test", post(handlers::test_connection))
         .route("/sql/objects", post(handlers::search_objects))
         .route("/sql/object", post(handlers::get_object))

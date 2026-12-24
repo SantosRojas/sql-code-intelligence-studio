@@ -84,6 +84,10 @@ pub async fn auth_check() -> impl IntoResponse {
     Json(json!({ "authenticated": true }))
 }
 
+pub async fn allowed_hosts(State(state): State<AppState>) -> impl IntoResponse {
+    Json(json!({ "hosts": state.config.sql_allowed_hosts }))
+}
+
 pub async fn test_connection(
     State(state): State<AppState>,
     ctx: Option<Extension<RequestContext>>,

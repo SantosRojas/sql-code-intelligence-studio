@@ -10,6 +10,8 @@ El nivel del parser determina qué sintaxis acepta ScriptDom. No cambia la versi
 
 La aplicación conserva y presenta la definición devuelta por `sys.sql_modules.definition`. No normaliza ni reescribe el texto original. Monaco aporta resaltado, plegado, búsqueda y navegación.
 
+SQL Server no expone la definición de objetos creados con `WITH ENCRYPTION`; la aplicación lo detecta con `OBJECTPROPERTYEX(..., 'IsEncrypted')` y lo informa como `OBJECT_ENCRYPTED`, sin intentar descifrar el objeto. Si la definición falta por permisos, responde `VIEW_DEFINITION_DENIED`; para el resto de casos sin texto T-SQL usa `DEFINITION_UNAVAILABLE`. El analizador local de `.sql`/T-SQL pegado envía el texto solo a `/api/analyze` y se identifica como fuente local, no como definición recuperada de SQL Server.
+
 ## Grafo de flujo v0.2
 
 El servicio crea un modelo de flujo propio a partir del AST:
@@ -34,3 +36,4 @@ Es un análisis estático. El analizador no evalúa condiciones, no predice qué
 - El linaje de datos reconoce asociaciones sintácticas de INSERT, UPDATE, DELETE, MERGE, SELECT INTO y CREATE VIEW. No hace análisis por columna, alias ni expresiones, no evalúa filas y no compone aún los efectos internos de procedimientos llamados con `EXEC`; esas situaciones se reflejan como análisis parcial cuando corresponda.
 - Las llamadas a funciones escalares definidas por el usuario se añaden al grafo recursivo cuando ScriptDom las identifica con `MultiPartIdentifierCallTarget` (por ejemplo, una llamada cualificada por esquema). Una llamada no cualificada puede ser integrada o definida por el usuario, por lo que no se expande automáticamente.
 - Los nodos y aristas del linaje muestran referencias presentes en el AST, no prueba de ejecución ni de movimiento efectivo de datos. SQL dinámico puede ocultar orígenes y destinos.
+- Los objetos cifrados se muestran como hojas opacas (`status: "encrypted"`) y marcan el grafo como parcial (`isPartial: true`). Para un objeto raíz cifrado se usa un grafo parcial de un nivel basado en `sys.sql_expression_dependencies`, con aristas `metadata` sin línea de origen; no se expande recursivamente ni se sustituye el análisis del texto.

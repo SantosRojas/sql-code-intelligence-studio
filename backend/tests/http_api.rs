@@ -197,6 +197,40 @@ async fn auth_middleware_rejects_missing_or_invalid_token_and_preserves_request_
 }
 
 #[tokio::test]
+async fn allowed_hosts_endpoint_requires_auth_and_returns_configured_hosts() {
+    let state = AppState::try_new(Arc::new(test_config("http://127.0.0.1:9".into()))).unwrap();
+    let app = build_router(state).unwrap();
+
+    let unauth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/sql/allowed-hosts")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let ok = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/sql/allowed-hosts")
+                .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(
+        response_json(ok).await["hosts"],
+        json!(["sql01.internal", "172.0.1.156:1433"])
+    );
+}
+
+#[tokio::test]
 async fn analyze_validates_inputs_propagates_correlation_and_hides_parser_internals() {
     let captured_headers: Arc<Mutex<(Option<String>, Option<String>)>> =
         Arc::new(Mutex::new((None, None)));

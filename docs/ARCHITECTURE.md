@@ -14,6 +14,8 @@ SQL Code Intelligence Studio es una herramienta de lectura y comprensión estát
 - Renderiza nodos y aristas mediante React Flow.
 - Organiza los grafos con ELK.js y diferencia flujo de control, dependencias y linaje.
 - Solicita el mapa recursivo solo cuando el usuario lo pide y permite cancelar la petición.
+- Distingue objetos cifrados o sin permiso en el explorador y en el panel de detalle, muestra grafos parciales y permite analizar un archivo `.sql` local o T-SQL pegado como fuente local.
+- Carga `GET /api/sql/allowed-hosts` al autenticarse y usa un desplegable de hosts permitidos en el formulario de conexión, con respaldo manual.
 - Organiza el estado en hooks: `useStudioTheme`, `useSplitRatio`, `useSidebarCollapsed`, `useWorkspaceFullscreen` y `useCodeFlowSync`.
 - Cliente HTTP en `web/src/lib/api.ts` con `ApiError`, timeout, `AbortController`, eventos de sesión expirada y limpieza ante `401`.
 - Pruebas: Vitest + Testing Library + jsdom con cobertura V8 y umbrales del 90 %; E2E en `web/e2e/` con Playwright y axe-core.
@@ -29,6 +31,7 @@ SQL Code Intelligence Studio es una herramienta de lectura y comprensión estát
 - Las búsquedas usan consultas estáticas y parámetros TDS; solo consulta metadatos y definiciones.
 - Reutiliza una sesión TDS durante cada recorrido recursivo y aplica límites de profundidad/nodos y timeout de 90 s.
 - `dependency_explorer` usa un modelo de exploración BFS con conexión TDS reutilizada; las llamadas al parser se procesan en lotes concurrentes acotados (`MAX_CONCURRENT_PARSER_CALLS = 4`) preservando el orden de entrada y respetando los límites y el timeout global.
+- `get_object` clasifica la ausencia de definición con `OBJECTPROPERTYEX(..., 'IsEncrypted')` y `HAS_PERMS_BY_NAME(..., 'VIEW DEFINITION')` en `OBJECT_ENCRYPTED`, `VIEW_DEFINITION_DENIED` o `DEFINITION_UNAVAILABLE`. Los objetos cifrados nunca se descifran; para un objeto raíz cifrado el explorador usa un grafo parcial de un nivel con `sys.sql_expression_dependencies` (ADR 0008).
 
 ### Parser (`parser`)
 
@@ -51,12 +54,12 @@ Las pruebas ejercitan la salida pública `AnalyzeResponse`, no métodos internos
 1. El navegador prueba una conexión SQL.
 2. La API valida el DTO y la allowlist, consulta metadatos y busca objetos.
 3. Recupera la definición desde `sys.sql_modules.definition`.
-4. El navegador envía el texto al endpoint `/api/analyze`.
+4. El navegador envía el texto al endpoint `/api/analyze` (definición recuperada o fuente local `.sql`/T-SQL pegado).
 5. La API lo reenvía al parser interno con el `X-Request-Id`.
 6. ScriptDom crea el AST.
 7. El constructor del grafo crea nodos, salidas, ramas, ciclos, convergencias y aristas.
 8. El analizador de linaje asocia referencias fuente con destinos sintácticos conocidos.
-9. Bajo demanda, el caso de uso `dependency_explorer` recorre dependencias con cola BFS, deduplicación, conexión TDS reutilizada y límites duros.
+9. Bajo demanda, el caso de uso `dependency_explorer` recorre dependencias con cola BFS, deduplicación, conexión TDS reutilizada y límites duros; si el objeto está cifrado, devuelve un grafo parcial basado en metadatos.
 10. La API devuelve los modelos intermedios y React Flow/ELK.js los presenta.
 
 ## Decisiones y trade-offs
@@ -72,6 +75,10 @@ El constructor produce un grafo semántico que no conoce React Flow. Así pueden
 ### Diagramas honestos
 
 Las ramas describen rutas posibles, no resultados evaluados. Cada sentencia ejecutable conserva una salida de excepción posible: dentro de un TRY se conecta al CATCH y fuera de un manejador a una salida de excepción no controlada. Esto no predice si el error ocurrirá. SQL dinámico, GOTO, cursores y transferencias especiales pueden requerir reglas adicionales. No se declara completitud cuando hay error sintáctico, transferencias no resueltas o truncamiento.
+
+### Objetos cifrados y fuente local
+
+`WITH ENCRYPTION` impide que SQL Server exponga la definición; la aplicación no intenta descifrarla. Los objetos cifrados se señalan con un código y un estado propios, se muestran como hojas opacas en dependencias y marcan el grafo como parcial. El análisis de archivos `.sql` o T-SQL pegado es una vía alternativa local que no consulta SQL Server (ver ADR 0008 y `docs/COMPATIBILITY.md`).
 
 ### Solo lectura
 

@@ -21,11 +21,13 @@ export interface SqlObjectSummary {
   objectName: string;
   objectType: string;
   typeDescription: string;
+  isEncrypted?: boolean;
 }
 
 export interface SqlObjectDefinition extends SqlObjectSummary {
   definition: string;
   modifyDate?: string | null;
+  isLocal?: boolean;
 }
 
 export interface ParseDiagnostic {
@@ -94,7 +96,7 @@ export interface DependencyGraphNode {
   objectType?: string | null;
   kind: string;
   depth: number;
-  status: 'root' | 'resolved' | 'leaf' | 'unresolved' | 'external' | string;
+  status: 'root' | 'resolved' | 'leaf' | 'unresolved' | 'external' | 'encrypted' | string;
 }
 
 export interface DependencyGraphEdge {
@@ -111,6 +113,7 @@ export interface DependencyGraphResult {
   edges: DependencyGraphEdge[];
   maxDepth: number;
   truncated: boolean;
+  isPartial?: boolean;
   notes: string[];
 }
 

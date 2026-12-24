@@ -33,12 +33,22 @@
 - Nginx con `worker_processes 1`, `worker_connections 512` y rutas temporales en `/tmp` mediante `web/nginx-main.conf`, conservando CSP, rate limiting y proxy.
 - Plan `odd/tasks/plan-reduccion-recursos.md`, ficha `T-13` y ADR `0007`.
 
+### Objetos cifrados y análisis de fuente local
+
+- `GET /api/sql/allowed-hosts` devuelve los hosts configurados en `SQL_ALLOWED_HOSTS` (solo autenticado) y el campo «Servidor o IP» de la UI se convierte en un desplegable con esas entradas; al elegir `host:puerto` se completan host y puerto. Si el endpoint falla, la UI conserva un campo manual como respaldo.
+- `POST /api/sql/objects` y `POST /api/sql/object` exponen `isEncrypted` calculado con `OBJECTPROPERTYEX(..., 'IsEncrypted')`.
+- La ausencia de definición se clasifica en `422` con `OBJECT_ENCRYPTED`, `VIEW_DEFINITION_DENIED` (sin `VIEW DEFINITION`) o `DEFINITION_UNAVAILABLE`; el mensaje de objeto cifrado orienta a control de versiones, SSDT, DACPAC o análisis local.
+- `POST /api/sql/dependency-graph` acepta objetos raíz cifrados y devuelve un grafo parcial de un nivel con `sys.sql_expression_dependencies` (aristas `metadata` sin línea de origen). Las dependencias cifradas se representan como hojas con `status: "encrypted"` y `isPartial: true`.
+- La UI muestra un indicador «Cifrado» en el explorador, un panel explicativo sin apariencia de error de conexión/parser, un botón para explorar dependencias parciales y el aviso de grafo parcial.
+- Nuevo flujo «Analizar archivo .sql local»: abre un `.sql` o permite pegar T-SQL, lo envía solo a `/api/analyze` y lo identifica como fuente local (no recuperada de SQL Server ni apta para exploración recursiva contra la base).
+- ADR `0008`, ficha `T-14` y documentación de API/compatibilidad actualizadas.
+
 ### Frontend
 
 - Cliente API resiliente con `ApiError` tipado, `AbortController`, timeout configurable, limpieza de sesión ante `401` y cancelación de exploraciones/análisis.
 - Accesibilidad WAI-ARIA en pestañas (`tablist`/`tab`/`tabpanel`, flechas, Home/End, roving `tabIndex`), toast con `role`/`aria-live`, `ErrorBoundary`, `copyCode` seguro y contraste ajustado en tema oscuro.
 - Carga diferida (code splitting) de Monaco Editor y de las vistas de diagrama/dependencias/linaje; el bundle inicial baja de ~6,1 MB a ~277 kB (más chunks bajo demanda).
-- Suite Vitest ampliada (128 pruebas en 14 archivos) con umbrales de cobertura de 90 % en sentencias, ramas, funciones y líneas.
+- Suite Vitest ampliada (137 pruebas en 15 archivos) con umbrales de cobertura de 90 % en sentencias, ramas, funciones y líneas.
 - Suite E2E Playwright versionada con escenarios de temas, vista dividida/sincronización, navegación, toast y accesibilidad con `@axe-core/playwright`.
 - ESLint con reglas de React Hooks y `jsx-a11y`; dependencias de desarrollo fijadas a versiones exactas.
 
@@ -48,7 +58,7 @@
 - Compose con healthchecks, `depends_on: service_healthy`, límites de CPU/RAM/pids, rotación de logs y `stop_grace_period: 30s`.
 - Imágenes base fijadas por digest; Dockerfiles con caché de dependencias; `npm ci` obligatorio.
 - CI con `fmt`, `clippy -D warnings`, pruebas Rust, cobertura .NET con umbrales, Vitest con umbrales, ESLint, build, auditoría npm, smoke E2E, validación de Compose y build de las tres imágenes; Dependabot semanal.
-- ADRs `docs/adr/0001`–`0007`, documentación viva actualizada y plan `odd/tasks` cerrado.
+- ADRs `docs/adr/0001`–`0008`, documentación viva actualizada y plan `odd/tasks` cerrado.
 - Corregido test Rust intermitente de logging (`structured_json_logs_include_request_id_and_never_contain_secrets`) aislándolo en su propio binario de test con subscriber global.
 
 ## 0.3.0 — Dependencias recursivas y linaje de datos

@@ -42,21 +42,24 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Suite Vitest con umbrales del 90 %, suite E2E Playwright con axe-core, cobertura .NET con umbrales, CI con lint/tests/auditoría/build de imágenes y Dependabot.
 - Contenedores endurecidos (`read_only`, `no-new-privileges`, límites, imágenes fijadas por digest, Nginx con CSP sin `'unsafe-eval'` y `/metrics` bloqueado).
 - Optimización de recursos: healthchecks cada 30 s con comprobación loopback liviana en el parser, Workstation GC y límite de análisis concurrentes (`PARSER_MAX_CONCURRENT_ANALYSES`), hilos Tokio configurables (`API_WORKER_THREADS`), `MALLOC_ARENA_MAX=2`, perfil release con LTO y Nginx de un solo worker (ADR 0007).
+- Objetos cifrados (`WITH ENCRYPTION`) detectados con `OBJECTPROPERTYEX(..., 'IsEncrypted')`: indicador en el explorador, códigos `OBJECT_ENCRYPTED`/`VIEW_DEFINITION_DENIED`/`DEFINITION_UNAVAILABLE`, dependencias parciales con estado `encrypted` y `isPartial`, y análisis local de archivos `.sql` o T-SQL pegado sin consultar SQL Server (ADR 0008).
 - Decisiones registradas en `docs/adr/`; plan y fichas de mejora en `odd/tasks/`.
 
 ## Funcionalidades
 
-- Conexión manual a SQL Server mediante host, puerto TCP, base de datos y autenticación SQL.
+- Conexión manual a SQL Server mediante host, puerto TCP, base de datos y autenticación SQL; el campo de servidor se presenta como desplegable con los hosts permitidos por `SQL_ALLOWED_HOSTS` (con opción manual de respaldo si la lista no está disponible).
 - Prueba de conexión y detección de versión del servidor.
 - Búsqueda de procedimientos T-SQL, vistas y funciones T-SQL por esquema o nombre.
 - Recuperación de definiciones desde `sys.objects`, `sys.schemas` y `sys.sql_modules`.
+- Detección de objetos cifrados con `WITH ENCRYPTION`: indicador «Cifrado» en el explorador, mensaje explicativo con código `OBJECT_ENCRYPTED`, distinción de falta de permiso `VIEW DEFINITION` y guía para recuperar el código fuente desde control de versiones, SSDT o un DACPAC.
+- Análisis local de un archivo `.sql` o T-SQL pegado mediante `/api/analyze`, identificado como fuente local y no como definición recuperada de SQL Server.
 - Editor Monaco de solo lectura con resaltado SQL, plegado, búsqueda y navegación por líneas.
 - Selección de gramática ScriptDom compatible con SQL Server 2008 (T-SQL 100) y versiones posteriores.
 - Diagrama interactivo con distribución automática ELK.js, zoom, minimapa y selección de nodos.
 - Vista `Código + Diagrama` con divisor accesible y sincronización bidireccional editor↔flujo.
 - Temas claro, oscuro y seguimiento del sistema con persistencia local.
 - Extracción estática de referencias a tablas/vistas, funciones de tabla, funciones escalares cualificadas por esquema y llamadas identificables a procedimientos.
-- Exploración recursiva en la base actual; las tablas se representan como hojas y las dependencias externas no se recorren.
+- Exploración recursiva en la base actual; las tablas se representan como hojas y las dependencias externas no se recorren. Los objetos cifrados se muestran como hojas opacas y marcan el grafo como parcial; un objeto raíz cifrado genera un grafo parcial de un nivel con `sys.sql_expression_dependencies`.
 - Linaje sintáctico entre orígenes y destinos identificables en DML, `SELECT INTO` y definiciones de vistas; el resultado indica cuándo no compone el efecto de procedimientos llamados.
 - Panel de diagnósticos con saltos a líneas del código.
 - Descarga y copia segura de la definición SQL.
@@ -68,6 +71,8 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 El diagrama es un **grafo estático de flujo de control**, no una simulación. Las condiciones se muestran como ramas posibles, pero la aplicación no evalúa sus expresiones ni conoce los valores de variables. En `TRY/CATCH`, cada sentencia ejecutable conserva una salida de excepción posible que se conecta con el primer nodo del `CATCH`; las excepciones no capturadas terminan en una salida explícita. Esto expresa posibilidades estáticas, no predice qué instrucción fallará.
 
 El análisis puede quedar incompleto con SQL dinámico, nombres de objetos construidos en tiempo de ejecución, `GOTO`, cursores, algunas formas de transferencia de control, destinos de sinónimos y permisos insuficientes. Los sinónimos se muestran como hojas y no se sigue su `base_object_name`. Las sentencias no reconocidas específicamente se conservan como nodos genéricos en lugar de desaparecer del diagrama. El linaje se marca como parcial cuando una llamada `EXEC` requiere componer el efecto de otro procedimiento, se detecta SQL dinámico, hay errores de sintaxis o no se puede identificar un destino.
+
+Los objetos creados con `WITH ENCRYPTION` no exponen su definición en SQL Server y la aplicación no intenta descifrarlos. Se identifican con `OBJECT_ENCRYPTED` y su grafo de dependencias se marca como parcial; para el análisis del código fuente debe usarse control de versiones, SSDT, un DACPAC o la carga de un archivo `.sql` local.
 
 El analizador no ejecuta procedimientos, vistas, funciones ni SQL arbitrario. Tampoco modifica objetos. El código fuente original se conserva; no se aplica formateo automático que pueda alterar el texto almacenado.
 
@@ -197,6 +202,7 @@ Todas las rutas `/api/*` requieren `Authorization: Bearer <APP_ACCESS_TOKEN>`.
 | GET | `/health/ready` | Readiness; comprueba el parser interno. |
 | GET | `/metrics` | Métricas Prometheus (solo red interna; `/metrics` público bloqueado en Nginx). |
 | GET | `/api/auth/check` | Valida el token. |
+| GET | `/api/sql/allowed-hosts` | Lista los hosts permitidos para el selector de servidor. |
 | POST | `/api/sql/test` | Verifica conexión SQL Server. |
 | POST | `/api/sql/objects` | Busca procedimientos, vistas y funciones. |
 | POST | `/api/sql/object` | Recupera la definición. |

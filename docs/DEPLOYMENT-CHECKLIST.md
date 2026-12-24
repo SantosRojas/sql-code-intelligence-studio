@@ -37,6 +37,8 @@
 - [ ] Probar la conexión y comprobar que la versión del servidor se detecta correctamente.
 - [ ] Buscar un procedimiento, una vista y una función T-SQL.
 - [ ] Abrir sus definiciones y confirmar que el código coincide con `sys.sql_modules.definition`.
+- [ ] Si existen objetos `WITH ENCRYPTION`, confirmar que se muestran como «Cifrado», que el panel explica la limitación sin parecer un error de conexión y que el grafo de dependencias se marca como parcial.
+- [ ] Abrir un archivo `.sql` local o pegar T-SQL con «Analizar archivo .sql local» y confirmar que se identifica como fuente local y no requiere conexión SQL.
 - [ ] Analizar un objeto que incluya SELECT, DML, IF/ELSE y TRY/CATCH; comparar diagnósticos y bloques con el código original.
 - [ ] Confirmar que seleccionar un nodo del diagrama lleva a la línea correspondiente del editor y que la vista dividida sincroniza ambos paneles.
 - [ ] Confirmar que el usuario SQL no puede ejecutar SP ni consultar datos de negocio.

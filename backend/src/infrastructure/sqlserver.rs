@@ -16,7 +16,15 @@ use crate::{
 const CONNECT_MESSAGE: &str = "No se pudo establecer la conexión. Revisa el host permitido, puerto, TLS, credenciales y permisos.";
 const SEARCH_MESSAGE: &str =
     "No se pudieron consultar los objetos. Revisa la conexión y los permisos VIEW DEFINITION.";
-const OBJECT_MESSAGE: &str = "No se pudo recuperar la definición. Verifica VIEW DEFINITION y que el objeto tenga definición T-SQL (no CLR ni WITH ENCRYPTION).";
+const OBJECT_MESSAGE: &str =
+    "No se pudo recuperar la definición. Verifica la conexión y los permisos VIEW DEFINITION.";
+const OBJECT_ENCRYPTED_MESSAGE: &str = "El objeto está cifrado con WITH ENCRYPTION. SQL Server no expone su definición; recupera el código fuente desde control de versiones, SSDT o un DACPAC, o analiza el archivo .sql localmente.";
+const VIEW_DEFINITION_DENIED_MESSAGE: &str =
+    "El usuario no tiene permiso VIEW DEFINITION para leer la definición de este objeto.";
+const DEFINITION_UNAVAILABLE_MESSAGE: &str =
+    "No hay una definición T-SQL disponible para este objeto.";
+const DEPENDENCY_METADATA_MESSAGE: &str =
+    "No se pudieron recuperar las dependencias de metadatos del objeto.";
 const SQL_TIMEOUT_MESSAGE: &str = "La operación SQL superó el tiempo de espera.";
 const MAX_SECRET_LENGTH: usize = 256;
 const MAX_SEARCH_LENGTH: usize = 128;
@@ -255,7 +263,8 @@ pub async fn search_objects(
             s.name AS schema_name,
             o.name AS object_name,
             o.type AS object_type,
-            o.type_desc AS type_description
+            o.type_desc AS type_description,
+            CAST(ISNULL(CAST(OBJECTPROPERTYEX(o.object_id, 'IsEncrypted') AS int), 0) AS int) AS is_encrypted
         FROM sys.objects AS o
         INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id
         WHERE o.is_ms_shipped = 0
@@ -289,6 +298,7 @@ pub async fn search_objects(
             object_name: string_column(row, 1),
             object_type: string_column(row, 2),
             type_description: string_column(row, 3),
+            is_encrypted: int_column(row, 4) != 0,
         })
         .collect())
 }
@@ -315,7 +325,9 @@ pub async fn get_object(
             o.name AS object_name,
             o.type AS object_type,
             o.type_desc AS type_description,
+            CAST(ISNULL(CAST(OBJECTPROPERTYEX(o.object_id, 'IsEncrypted') AS int), 0) AS int) AS is_encrypted,
             m.definition AS definition,
+            CAST(ISNULL(CAST(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + N'.' + QUOTENAME(o.name), N'OBJECT', N'VIEW DEFINITION') AS int), 0) AS int) AS has_view_definition,
             CONVERT(nvarchar(30), o.modify_date, 126) AS modify_date
         FROM sys.objects AS o
         INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id
@@ -344,11 +356,13 @@ pub async fn get_object(
             "No se encontró el objeto solicitado en la base de datos seleccionada.",
         )
     })?;
-    let definition = row.get::<&str, _>(4).unwrap_or("").to_string();
+    let is_encrypted = int_column(row, 4) != 0;
+    let definition = row.get::<&str, _>(5).unwrap_or("").to_string();
+    let has_view_definition = int_column(row, 6) != 0;
     if definition.trim().is_empty() {
-        return Err(AppError::unprocessable(
-            "DEFINITION_UNAVAILABLE",
-            "No hay una definición T-SQL disponible. Verifica VIEW DEFINITION; el objeto podría ser CLR o estar cifrado con WITH ENCRYPTION.",
+        return Err(unavailable_definition_error(
+            is_encrypted,
+            has_view_definition,
         ));
     }
 
@@ -357,9 +371,20 @@ pub async fn get_object(
         object_name: string_column(row, 1),
         object_type: string_column(row, 2),
         type_description: string_column(row, 3),
+        is_encrypted,
         definition,
-        modify_date: row.get::<&str, _>(5).map(str::to_owned),
+        modify_date: row.get::<&str, _>(7).map(str::to_owned),
     })
+}
+
+fn unavailable_definition_error(is_encrypted: bool, has_view_definition: bool) -> AppError {
+    if is_encrypted {
+        AppError::unprocessable("OBJECT_ENCRYPTED", OBJECT_ENCRYPTED_MESSAGE)
+    } else if !has_view_definition {
+        AppError::unprocessable("VIEW_DEFINITION_DENIED", VIEW_DEFINITION_DENIED_MESSAGE)
+    } else {
+        AppError::unprocessable("DEFINITION_UNAVAILABLE", DEFINITION_UNAVAILABLE_MESSAGE)
+    }
 }
 
 fn normalize_object_type(value: &str) -> Result<String, AppError> {
@@ -374,6 +399,27 @@ fn normalize_object_type(value: &str) -> Result<String, AppError> {
 
 fn string_column(row: &Row, index: usize) -> String {
     row.get::<&str, _>(index).unwrap_or("").to_string()
+}
+
+fn optional_string_column(row: &Row, index: usize) -> Option<String> {
+    row.get::<&str, _>(index)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn int_column(row: &Row, index: usize) -> i32 {
+    row.get::<i32, _>(index).unwrap_or(0)
+}
+
+/// Dependency discovered from `sys.sql_expression_dependencies` rather than
+/// parsed from module text. Used as a cautious fallback for encrypted roots.
+#[derive(Debug, Clone)]
+pub struct SqlMetadataDependency {
+    pub server_name: Option<String>,
+    pub database_name: Option<String>,
+    pub schema_name: Option<String>,
+    pub entity_name: String,
 }
 
 /// A single authenticated, allow-listed SQL Server session used by bounded graph
@@ -418,6 +464,7 @@ impl SqlMetadataReader {
                 o.name AS object_name,
                 o.type AS object_type,
                 o.type_desc AS type_description,
+                CAST(ISNULL(CAST(OBJECTPROPERTYEX(o.object_id, 'IsEncrypted') AS int), 0) AS int) AS is_encrypted,
                 m.definition AS definition,
                 CONVERT(nvarchar(30), o.modify_date, 126) AS modify_date
             FROM sys.objects AS o
@@ -450,16 +497,74 @@ impl SqlMetadataReader {
             object_name: string_column(row, 1),
             object_type: string_column(row, 2),
             type_description: string_column(row, 3),
-            definition: row.get::<&str, _>(4).unwrap_or("").to_string(),
-            modify_date: row.get::<&str, _>(5).map(str::to_owned),
+            is_encrypted: int_column(row, 4) != 0,
+            definition: row.get::<&str, _>(5).unwrap_or("").to_string(),
+            modify_date: row.get::<&str, _>(6).map(str::to_owned),
         }))
+    }
+
+    /// Lists direct dependencies tracked by SQL Server metadata. This works
+    /// partially for encrypted modules, but omits source line numbers and may
+    /// miss dynamic or caller-dependent references, so callers must mark it partial.
+    pub async fn list_expression_dependencies(
+        &mut self,
+        schema_name: &str,
+        object_name: &str,
+        max_rows: usize,
+    ) -> Result<Vec<SqlMetadataDependency>, AppError> {
+        let schema = require_identifier(schema_name, "Nombre de esquema no válido.")?;
+        let name = require_identifier(object_name, "Nombre de objeto no válido.")?;
+        let max_rows = i32::try_from(max_rows.clamp(1, 150)).unwrap_or(150);
+
+        let sql = r#"
+            SELECT TOP (@P3)
+                d.referenced_server_name,
+                d.referenced_database_name,
+                d.referenced_schema_name,
+                d.referenced_entity_name
+            FROM sys.sql_expression_dependencies AS d
+            INNER JOIN sys.objects AS o ON o.object_id = d.referencing_id
+            INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+            WHERE s.name = @P1
+              AND o.name = @P2
+              AND d.referenced_entity_name IS NOT NULL
+            ORDER BY d.referenced_entity_name
+        "#;
+
+        let rows = match timeout(Duration::from_secs(10), async {
+            self.client
+                .query(sql, &[&schema, &name, &max_rows])
+                .await?
+                .into_first_result()
+                .await
+        })
+        .await
+        {
+            Err(_) => return Err(sql_timeout("metadata-dependencies")),
+            Ok(Err(error)) => return Err(sql_failed(DEPENDENCY_METADATA_MESSAGE, error)),
+            Ok(Ok(rows)) => rows,
+        };
+
+        Ok(rows
+            .iter()
+            .filter_map(|row| {
+                let entity_name = optional_string_column(row, 3)?;
+                Some(SqlMetadataDependency {
+                    server_name: optional_string_column(row, 0),
+                    database_name: optional_string_column(row, 1),
+                    schema_name: optional_string_column(row, 2),
+                    entity_name,
+                })
+            })
+            .collect())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectionSettings, normalize_object_type, require_identifier, validate_allowed_target,
+        ConnectionSettings, normalize_object_type, require_identifier,
+        unavailable_definition_error, validate_allowed_target,
     };
     use crate::http::dto::SqlConnectionRequest;
 
@@ -539,6 +644,31 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "INVALID_INPUT"
+        );
+    }
+
+    #[test]
+    fn classifies_unavailable_definitions_before_returning_generic_error() {
+        assert_eq!(
+            unavailable_definition_error(true, true).code(),
+            "OBJECT_ENCRYPTED"
+        );
+        assert_eq!(
+            unavailable_definition_error(true, false).code(),
+            "OBJECT_ENCRYPTED"
+        );
+        assert_eq!(
+            unavailable_definition_error(false, false).code(),
+            "VIEW_DEFINITION_DENIED"
+        );
+        assert_eq!(
+            unavailable_definition_error(false, true).code(),
+            "DEFINITION_UNAVAILABLE"
+        );
+        assert!(
+            unavailable_definition_error(true, true)
+                .public_message()
+                .contains("WITH ENCRYPTION")
         );
     }
 }

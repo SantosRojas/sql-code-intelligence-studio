@@ -1,3 +1,5 @@
+import type { SqlObjectDefinition } from './types';
+
 export const COMPATIBILITY_OPTIONS = [
   { value: 100, label: 'SQL Server 2008 / 2008 R2 · T-SQL 100' },
   { value: 110, label: 'SQL Server 2012 · T-SQL 110' },
@@ -49,4 +51,64 @@ export function objectKindLabel(type: string): string {
 
 export function objectKindTone(type: string): ObjectKindTone {
   return objectKindToneFromType(type) ?? 'function';
+}
+
+export const UNAVAILABLE_DEFINITION_CODES = [
+  'OBJECT_ENCRYPTED',
+  'VIEW_DEFINITION_DENIED',
+  'DEFINITION_UNAVAILABLE',
+] as const;
+
+export function isUnavailableDefinitionCode(code: string): boolean {
+  return (UNAVAILABLE_DEFINITION_CODES as readonly string[]).includes(code);
+}
+
+export interface AllowedHostParts {
+  host: string;
+  port?: number;
+}
+
+export function parseAllowedHostEntry(entry: string): AllowedHostParts {
+  const normalized = entry.trim();
+  if (!normalized) return { host: '' };
+
+  const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(normalized);
+  if (bracketed) {
+    return { host: bracketed[1], port: Number(bracketed[2]) };
+  }
+
+  const colonCount = (normalized.match(/:/g) ?? []).length;
+  if (colonCount === 1) {
+    const [host, portText] = normalized.split(':');
+    const port = Number(portText);
+    if (host && Number.isInteger(port) && port >= 1 && port <= 65535) {
+      return { host, port };
+    }
+  }
+
+  return { host: normalized };
+}
+
+export function matchingAllowedHost(entries: readonly string[], host: string, port: number): string {
+  const target = host.trim().toLowerCase();
+  if (!target) return '';
+  return entries.find((entry) => {
+    const parsed = parseAllowedHostEntry(entry);
+    return parsed.host.toLowerCase() === target && (parsed.port === undefined || parsed.port === port);
+  }) ?? '';
+}
+
+export function createLocalSqlObject(fileName: string, sql: string): SqlObjectDefinition {
+  const trimmedName = fileName.trim();
+  const objectName = trimmedName.replace(/\.sql$/i, '') || 'consulta_local';
+  return {
+    schemaName: 'local',
+    objectName,
+    objectType: 'LOCAL',
+    typeDescription: 'Fuente local',
+    isEncrypted: false,
+    definition: sql,
+    modifyDate: null,
+    isLocal: true,
+  };
 }

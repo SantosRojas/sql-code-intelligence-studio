@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   COMPATIBILITY_OPTIONS,
+  UNAVAILABLE_DEFINITION_CODES,
   compatibilityFromProductVersion,
+  createLocalSqlObject,
+  isUnavailableDefinitionCode,
+  matchingAllowedHost,
   objectKindLabel,
   objectKindTone,
+  parseAllowedHostEntry,
 } from './sqlMetadata';
 
 describe('COMPATIBILITY_OPTIONS', () => {
@@ -59,5 +64,60 @@ describe('objectKindTone', () => {
     expect(objectKindTone('VIEW')).toBe('view');
     expect(objectKindTone('SQL_SCALAR_FUNCTION')).toBe('function');
     expect(objectKindTone('USER_TABLE')).toBe('function');
+  });
+});
+
+describe('unavailable definition codes', () => {
+  it('recognizes encrypted and permission-specific backend codes only', () => {
+    expect(UNAVAILABLE_DEFINITION_CODES).toEqual([
+      'OBJECT_ENCRYPTED',
+      'VIEW_DEFINITION_DENIED',
+      'DEFINITION_UNAVAILABLE',
+    ]);
+    expect(isUnavailableDefinitionCode('OBJECT_ENCRYPTED')).toBe(true);
+    expect(isUnavailableDefinitionCode('VIEW_DEFINITION_DENIED')).toBe(true);
+    expect(isUnavailableDefinitionCode('DEFINITION_UNAVAILABLE')).toBe(true);
+    expect(isUnavailableDefinitionCode('SQL_UNAVAILABLE')).toBe(false);
+  });
+});
+
+describe('createLocalSqlObject', () => {
+  it('creates a clearly marked local source object without encryption', () => {
+    expect(createLocalSqlObject('sp_Ventas.sql', 'SELECT 1')).toEqual({
+      schemaName: 'local',
+      objectName: 'sp_Ventas',
+      objectType: 'LOCAL',
+      typeDescription: 'Fuente local',
+      isEncrypted: false,
+      definition: 'SELECT 1',
+      modifyDate: null,
+      isLocal: true,
+    });
+  });
+
+  it('falls back to a default name for blank or extension-only file names', () => {
+    expect(createLocalSqlObject('  ', 'SELECT 1').objectName).toBe('consulta_local');
+    expect(createLocalSqlObject('.sql', 'SELECT 1').objectName).toBe('consulta_local');
+    expect(createLocalSqlObject('vista.SQL', 'SELECT 1').objectName).toBe('vista');
+  });
+});
+
+describe('allowed host entries', () => {
+  it('splits host and optional port including bracketed IPv6', () => {
+    expect(parseAllowedHostEntry('sql01.internal')).toEqual({ host: 'sql01.internal' });
+    expect(parseAllowedHostEntry('172.0.1.156:1433')).toEqual({ host: '172.0.1.156', port: 1433 });
+    expect(parseAllowedHostEntry('[::1]:1433')).toEqual({ host: '::1', port: 1433 });
+    expect(parseAllowedHostEntry('::1')).toEqual({ host: '::1' });
+    expect(parseAllowedHostEntry('  ')).toEqual({ host: '' });
+    expect(parseAllowedHostEntry('host:not-a-port')).toEqual({ host: 'host:not-a-port' });
+  });
+
+  it('finds the selected allowed entry by host and matching port', () => {
+    const hosts = ['sql01.internal', '172.0.1.156:1433', '[::1]:1433'];
+    expect(matchingAllowedHost(hosts, 'SQL01.INTERNAL', 1433)).toBe('sql01.internal');
+    expect(matchingAllowedHost(hosts, '172.0.1.156', 1433)).toBe('172.0.1.156:1433');
+    expect(matchingAllowedHost(hosts, '172.0.1.156', 1434)).toBe('');
+    expect(matchingAllowedHost(hosts, '::1', 1433)).toBe('[::1]:1433');
+    expect(matchingAllowedHost(hosts, '', 1433)).toBe('');
   });
 });

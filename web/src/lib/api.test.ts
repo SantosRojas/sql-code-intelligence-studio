@@ -8,6 +8,7 @@ import {
   clearAccessToken,
   exploreDependencyGraph,
   getAccessToken,
+  getAllowedHosts,
   getObject,
   isApiError,
   onUnauthorized,
@@ -115,6 +116,16 @@ describe('api client', () => {
         },
         body: JSON.stringify(sampleConnection),
       }),
+    );
+  });
+
+  it('loads configured allowed hosts from the protected endpoint', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ hosts: ['sql01.internal', '172.0.1.156:1433'] }));
+
+    await expect(getAllowedHosts()).resolves.toEqual(['sql01.internal', '172.0.1.156:1433']);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sql/allowed-hosts',
+      expect.objectContaining({ method: 'GET' }),
     );
   });
 

@@ -68,9 +68,19 @@ pub async fn explore(
             )
         })?;
     if root.definition.trim().is_empty() {
+        if root.is_encrypted {
+            return explore_encrypted_root(
+                &mut reader,
+                &root,
+                &request.connection.database,
+                max_depth,
+                max_nodes,
+            )
+            .await;
+        }
         return Err(AppError::unprocessable(
             "DEFINITION_UNAVAILABLE",
-            "El objeto raíz no tiene una definición T-SQL disponible. Verifica VIEW DEFINITION y que no esté cifrado.",
+            "El objeto raíz no tiene una definición T-SQL disponible. Verifica el permiso VIEW DEFINITION.",
         ));
     }
 
@@ -88,6 +98,7 @@ pub async fn explore(
     let mut scanned = HashSet::new();
     let mut queue = VecDeque::from([(root_id.clone(), root, 0usize)]);
     let mut truncated = false;
+    let mut has_encrypted = false;
 
     while !queue.is_empty() && !truncated {
         // Drain a bounded batch from the BFS frontier for concurrent parser analysis.
@@ -224,13 +235,11 @@ pub async fn explore(
                                 &resolved_object.schema_name,
                                 &resolved_object.object_name,
                             );
-                            let status = if is_terminal {
-                                "leaf"
-                            } else if has_definition {
-                                "resolved"
-                            } else {
-                                "unresolved"
-                            };
+                            let status = classify_node_status(
+                                is_terminal,
+                                has_definition,
+                                resolved_object.is_encrypted,
+                            );
                             let node = make_node(&resolved_object, depth + 1, status);
                             let definition = has_definition.then_some(resolved_object.clone());
                             (id, node, definition, resolved_object.object_type == "SN")
@@ -250,6 +259,7 @@ pub async fn explore(
                             (id, node, None, false)
                         }
                     };
+                    let node_status = node.status.clone();
 
                     if is_synonym {
                         notes.push(format!(
@@ -271,12 +281,15 @@ pub async fn explore(
                         if depth + 1 < max_depth {
                             queue.push_back((id.clone(), resolved_object, depth + 1));
                         }
-                    } else if nodes
-                        .last()
-                        .is_some_and(|item| item.id == id && item.status == "unresolved")
-                    {
+                    } else if node_status == "encrypted" {
+                        has_encrypted = true;
                         notes.push(format!(
-                            "La dependencia {} no se pudo expandir: no se resolvió en la base actual o su definición no está disponible (VIEW DEFINITION/WITH ENCRYPTION).",
+                            "La dependencia {} está cifrada con WITH ENCRYPTION; se muestra como hoja y no se expande.",
+                            dependency.name
+                        ));
+                    } else if node_status == "unresolved" {
+                        notes.push(format!(
+                            "La dependencia {} no se pudo expandir: no se resolvió en la base actual o su definición no está disponible (VIEW DEFINITION).",
                             dependency.name
                         ));
                     }
@@ -322,6 +335,184 @@ pub async fn explore(
         edges,
         max_depth,
         truncated,
+        is_partial: has_encrypted,
+        notes,
+    })
+}
+
+/// Builds a partial graph for an encrypted root using SQL Server metadata
+/// instead of module text. Directions come from `sys.sql_expression_dependencies`;
+/// source lines and recursive expansion are unavailable without a definition.
+async fn explore_encrypted_root(
+    reader: &mut sqlserver::SqlMetadataReader,
+    root: &SqlObjectDefinition,
+    current_database: &str,
+    max_depth: usize,
+    max_nodes: usize,
+) -> Result<DependencyGraphResponse, AppError> {
+    let root_id = object_id(&root.schema_name, &root.object_name);
+    let mut nodes = vec![make_node(root, 0, "encrypted")];
+    let mut node_ids = HashSet::from([root_id.clone()]);
+    let mut aliases = HashMap::from([(
+        reference_key(Some(&root.schema_name), &root.object_name),
+        root_id.clone(),
+    )]);
+    let mut edges = Vec::new();
+    let mut edge_ids = HashSet::new();
+    let mut notes = vec![
+        "El objeto raíz está cifrado con WITH ENCRYPTION; el grafo se construyó con metadatos de sys.sql_expression_dependencies y es parcial.".to_string(),
+        "Las dependencias de metadatos no incluyen línea de origen, no se expanden recursivamente y pueden omitir referencias dinámicas.".to_string(),
+    ];
+    let mut truncated = false;
+
+    let metadata_dependencies = if max_depth == 0 {
+        Vec::new()
+    } else {
+        reader
+            .list_expression_dependencies(&root.schema_name, &root.object_name, max_nodes)
+            .await?
+    };
+    if max_depth == 0 {
+        notes.push("La profundidad configurada es 0; solo se muestra el objeto raíz.".into());
+    } else if metadata_dependencies.is_empty() {
+        notes.push("SQL Server no devolvió dependencias de metadatos para el objeto raíz.".into());
+    }
+
+    for dependency in metadata_dependencies {
+        if dependency.entity_name.trim().is_empty() {
+            continue;
+        }
+        let dependency_name = dependency.entity_name.trim();
+        let requested_key = reference_key(dependency.schema_name.as_deref(), dependency_name);
+        let is_external = is_external_metadata_dependency(
+            dependency.server_name.as_deref(),
+            dependency.database_name.as_deref(),
+            current_database,
+        );
+
+        let target_id = if is_external {
+            let external_server = dependency
+                .server_name
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or("current-server")
+                .to_ascii_lowercase();
+            let external_database = dependency
+                .database_name
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or("local")
+                .to_ascii_lowercase();
+            let external_id =
+                format!("external:{external_server}:{external_database}:{requested_key}");
+            if node_ids.insert(external_id.clone()) {
+                if nodes.len() >= max_nodes {
+                    truncated = true;
+                    break;
+                }
+                let label =
+                    metadata_display_name(dependency.schema_name.as_deref(), dependency_name);
+                nodes.push(DependencyGraphNode {
+                    id: external_id.clone(),
+                    name: label.clone(),
+                    schema_name: dependency.schema_name.clone(),
+                    object_name: dependency_name.to_string(),
+                    object_type: None,
+                    kind: "object".into(),
+                    depth: 1,
+                    status: "external".into(),
+                });
+                notes.push(format!(
+                    "La dependencia {} está en otra base de datos o servidor y no se consultó.",
+                    label
+                ));
+            }
+            external_id
+        } else if let Some(existing_id) = aliases.get(&requested_key) {
+            existing_id.clone()
+        } else {
+            if nodes.len() >= max_nodes {
+                truncated = true;
+                break;
+            }
+            let resolved = reader
+                .resolve_object(dependency.schema_name.as_deref(), dependency_name)
+                .await?;
+            let (id, node) = match resolved {
+                Some(resolved_object) => {
+                    let is_terminal = matches!(resolved_object.object_type.as_str(), "U" | "SN");
+                    let has_definition = !resolved_object.definition.trim().is_empty();
+                    let status = classify_node_status(
+                        is_terminal,
+                        has_definition,
+                        resolved_object.is_encrypted,
+                    );
+                    let id = object_id(&resolved_object.schema_name, &resolved_object.object_name);
+                    (id, make_node(&resolved_object, 1, status))
+                }
+                None => {
+                    let id = format!("unresolved:{requested_key}");
+                    let node = DependencyGraphNode {
+                        id: id.clone(),
+                        name: metadata_display_name(
+                            dependency.schema_name.as_deref(),
+                            dependency_name,
+                        ),
+                        schema_name: dependency.schema_name.clone(),
+                        object_name: dependency_name.to_string(),
+                        object_type: None,
+                        kind: "object".into(),
+                        depth: 1,
+                        status: "unresolved".into(),
+                    };
+                    (id, node)
+                }
+            };
+            match node.status.as_str() {
+                "encrypted" => notes.push(format!(
+                    "La dependencia {} también está cifrada; se muestra como hoja.",
+                    node.name
+                )),
+                "unresolved" => notes.push(format!(
+                    "La dependencia {} no se pudo resolver en la base actual o su definición no está disponible.",
+                    dependency_name
+                )),
+                _ => {}
+            }
+            aliases.insert(requested_key, id.clone());
+            if node_ids.insert(id.clone()) {
+                nodes.push(node);
+            }
+            id
+        };
+
+        let edge_id = format!("{root_id}->{target_id}:metadata:0");
+        if edge_ids.insert(edge_id.clone()) {
+            edges.push(DependencyGraphEdge {
+                id: edge_id,
+                source: root_id.clone(),
+                target: target_id,
+                kind: "metadata".into(),
+                line: 0,
+            });
+        }
+    }
+
+    if truncated {
+        notes.push(format!(
+            "Se alcanzó el límite de {max_nodes} nodos. Aumenta el límite solo si necesitas explorar un grafo mayor."
+        ));
+    }
+    notes.sort();
+    notes.dedup();
+
+    Ok(DependencyGraphResponse {
+        root_id,
+        nodes,
+        edges,
+        max_depth,
+        truncated,
+        is_partial: true,
         notes,
     })
 }
@@ -388,6 +579,33 @@ async fn analyze_batch(
         .collect()
 }
 
+fn classify_node_status(
+    is_terminal: bool,
+    has_definition: bool,
+    is_encrypted: bool,
+) -> &'static str {
+    if is_terminal {
+        "leaf"
+    } else if has_definition {
+        "resolved"
+    } else if is_encrypted {
+        "encrypted"
+    } else {
+        "unresolved"
+    }
+}
+
+fn is_external_metadata_dependency(
+    server_name: Option<&str>,
+    database_name: Option<&str>,
+    current_database: &str,
+) -> bool {
+    server_name.is_some_and(|server| !server.trim().is_empty())
+        || database_name.is_some_and(|database| {
+            !database.trim().is_empty() && !database.eq_ignore_ascii_case(current_database)
+        })
+}
+
 fn make_node(object: &SqlObjectDefinition, depth: usize, status: &str) -> DependencyGraphNode {
     let kind = match object.object_type.as_str() {
         "P" => "procedure",
@@ -424,9 +642,39 @@ fn qualified_name(schema: &str, object: &str) -> String {
     format!("{schema}.{object}")
 }
 
+fn metadata_display_name(schema: Option<&str>, object: &str) -> String {
+    match schema.filter(|value| !value.trim().is_empty()) {
+        Some(schema) => format!("{schema}.{object}"),
+        None => object.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{object_id, reference_key};
+    use super::{
+        classify_node_status, is_external_metadata_dependency, metadata_display_name, object_id,
+        reference_key,
+    };
+
+    #[test]
+    fn classifies_encrypted_dependencies_as_opaque_nodes() {
+        assert_eq!(classify_node_status(true, false, true), "leaf");
+        assert_eq!(classify_node_status(false, true, true), "resolved");
+        assert_eq!(classify_node_status(false, false, true), "encrypted");
+        assert_eq!(classify_node_status(false, false, false), "unresolved");
+    }
+
+    #[test]
+    fn detects_metadata_dependencies_outside_the_current_database() {
+        assert!(is_external_metadata_dependency(Some("linked"), None, "ERP"));
+        assert!(is_external_metadata_dependency(None, Some("Otro"), "ERP"));
+        assert!(!is_external_metadata_dependency(
+            Some("  "),
+            Some("erp"),
+            "ERP"
+        ));
+        assert!(!is_external_metadata_dependency(None, None, "ERP"));
+    }
 
     #[test]
     fn object_keys_are_case_insensitive_and_schema_aware() {
@@ -436,5 +684,12 @@ mod tests {
             reference_key(Some("dbo"), "Sales"),
             reference_key(Some("audit"), "Sales")
         );
+    }
+
+    #[test]
+    fn metadata_names_fall_back_to_unqualified_entity_name() {
+        assert_eq!(metadata_display_name(Some("dbo"), "Ventas"), "dbo.Ventas");
+        assert_eq!(metadata_display_name(None, "Ventas"), "Ventas");
+        assert_eq!(metadata_display_name(Some("  "), "Ventas"), "Ventas");
     }
 }
