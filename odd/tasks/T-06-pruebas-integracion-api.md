@@ -28,10 +28,10 @@ Cubrir con pruebas automáticas el router Axum, el middleware de autenticación,
 
 ## Criterios de aceptación
 
-- [ ] El router es testeable sin abrir puerto real ni requerir SQL Server/parser reales.
-- [ ] Existen pruebas de integración para autenticación, health y cada grupo de endpoints con sus códigos HTTP.
-- [ ] Una respuesta JSON del parser real de los fixtures `tests/sample-procedure.sql`, `tests/v02-control-flow.sql` y `tests/v03-dependencies-lineage.sql` deserializa en `AnalyzeResponse` sin errores.
-- [ ] `cargo test --all-targets` incluye las nuevas pruebas y corre en CI (T-03).
+- [x] El router es testeable sin abrir puerto real ni requerir SQL Server/parser reales.
+- [x] Existen pruebas de integración para autenticación, health y cada grupo de endpoints con sus códigos HTTP.
+- [x] Una respuesta JSON del parser real de los fixtures `tests/sample-procedure.sql`, `tests/v02-control-flow.sql` y `tests/v03-dependencies-lineage.sql` deserializa en `AnalyzeResponse` sin errores.
+- [x] `cargo test --all-targets` incluye las nuevas pruebas y corre en CI (T-03).
 
 ## Verificación
 
@@ -44,3 +44,7 @@ dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release
 
 - Extraer `build_router` de `main.rs` no debe cambiar rutas ni middleware; cubrir con las mismas pruebas E2E (T-07).
 - Evitar pruebas dependientes de red externa; el mock del parser debe correr en loopback efímero.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `dda2210` y ampliado en el cierre actual. `backend/tests/http_api.rs` cubre auth, readiness, analyze (400/413/200/502/504), validación SQL (400/403), rate limit (429 + `Retry-After`) y correlación; `http_logging.rs` cubre el log estructurado. El contrato JSON camelCase se verifica en `parser.tests/ContractFixtureTests.cs` sobre los tres fixtures y en las pruebas de deserialización de `AnalyzeResponse` en Rust. Validación: 21 unitarias + 6 integración en verde (5 corridas consecutivas sin intermitencias).

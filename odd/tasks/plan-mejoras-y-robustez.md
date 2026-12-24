@@ -2,7 +2,7 @@
 
 - **Objetivo:** Auditar, corregir y ejecutar el plan `odd/tasks` (`T-01`..`T-12`) junto con mejoras adicionales de robustez, seguridad y calidad en producción.
 - **Rama:** `main` (línea base inicial T-01) → `feat/production-hardening-and-odd-plan` (commits por unidad de trabajo) · **Estrategia de entrega:** `ask-on-risk` (pronóstico > 400 líneas; commits locales por unidad, sin push/PR sin autorización explícita).
-- **Runners:** Rust (`cargo test --all-targets`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`), .NET 10 vía Podman (`mcr.microsoft.com/dotnet/sdk:10.0`), Frontend (`npm ci`, `npm run lint`, `npm run coverage`, `npm run build`, Playwright E2E), Stack WSL Podman (`http://localhost:8088`). · **Espejo Engram:** pendiente (herramientas MCP `mem_*` no disponibles en esta sesión).
+- **Runners:** Rust (`cargo test --all-targets`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`), .NET 10 vía Podman (`mcr.microsoft.com/dotnet/sdk:10.0`), Frontend (`npm ci`, `npm run lint`, `npm run coverage`, `npm run build`, Playwright E2E), Stack WSL Podman (`http://localhost:8088`). · **Espejo Engram:** guardado en memoria (`mem_save`/`mem_session_summary`) al cierre.
 
 ## Specs
 
@@ -19,15 +19,17 @@
 
 ## Tasks
 
-- [ ] **T1** (S1) · Ruta: `inline` · Estado: `pending` · Línea base Git, `.gitignore`, `web/package-lock.json`, `backend/Cargo.lock`, commit inicial en `main` y rama de trabajo.
-- [ ] **T2** (S2) · Ruta: `inline` · Estado: `pending` · Cierre delta T-02 + `src/lib.rs` + hardening backend (`SecretString`, `host:port`, shutdown, concurrency/timeout, rate limit, `--healthcheck`).
-- [ ] **T3** (S3, S4) · Ruta: `inline` · Estado: `pending` · Observabilidad JSON, correlación `X-Request-Id`/`traceparent`, `/health/live`, `/health/ready`, `/metrics` Prometheus y pruebas de redacción.
-- [ ] **T4** (S5) · Ruta: `inline` · Estado: `pending` · Suite de integración HTTP y contrato parser-API en `backend/tests/` + optimización/decisión documentada en `dependency_explorer.rs`.
-- [ ] **T5** (S6) · Ruta: `delegated` (paralelo con T6, superficie disjunta `parser/`, `parser.tests/`) · Estado: `pending` · Refactorización, hardening Kestrel, observabilidad/métricas, `--healthcheck`, analizadores y Coverlet en parser .NET 10.
-- [ ] **T6** (S7) · Ruta: `delegated` (paralelo con T5, superficie disjunta `web/src/`, `web/package.json`, `web/vitest.config.ts`, `web/eslint.config.js`) · Estado: `pending` · Cliente API resiliente, accesibilidad WAI-ARIA, `ErrorBoundary`, `copyCode` seguro, ESLint y pruebas Vitest.
-- [ ] **T7** (S8) · Ruta: `inline` · Estado: `pending` · Suite Playwright E2E + `@axe-core/playwright` versionada en `web/e2e/` y `.env.e2e.example`.
-- [ ] **T8** (S9) · Ruta: `inline` · Estado: `pending` · Hardening Nginx (fix caché `/theme-init.js`, correlación, rate limit, COOP/CORP, CSP), Dockerfiles, `docker-compose.yml`, CI obligatorio y Dependabot.
-- [ ] **T9** (S10) · Ruta: `inline` · Estado: `pending` · Documentación viva, ADRs (`0001`–`0006`), actualización de fichas `odd/tasks/`, pruebas en stack WSL Podman y verificación independiente de alto riesgo.
+- [x] **T1** (S1) · Ruta: `inline` · Estado: `done` · Commit `4fe9591` (`main`, tag `v0.3.0-local`) · Línea base Git, `.gitignore`, `.gitattributes`, `web/package-lock.json`, `backend/Cargo.lock`, `.env` excluido.
+- [x] **T2** (S2) · Ruta: `inline` · Estado: `done` · Commit `dda2210` · Cierre delta T-02 + `src/lib.rs` + hardening backend (`SecretString`, `host:port`, shutdown, concurrency/timeout, rate limit, `--healthcheck`).
+- [x] **T3** (S3, S4) · Ruta: `inline` · Estado: `done` · Commits `dda2210`/`d88d32c` · Observabilidad JSON, correlación `X-Request-Id`/`traceparent`, `/health/live`, `/health/ready`, `/metrics` Prometheus y pruebas de redacción.
+- [x] **T4** (S5) · Ruta: `inline` · Estado: `done` · Commit `dda2210` + cierre actual · Suite de integración HTTP (5 tests) + logging (1 test aislado) + decisión de concurrencia acotada en `dependency_explorer.rs`.
+- [x] **T5** (S6) · Ruta: `delegated` (paralelo con T6, superficie disjunta `parser/`, `parser.tests/`) · Estado: `done` · Commit `d88d32c` + cierre actual · Refactorización en parciales, getters compilados, hardening Kestrel, observabilidad/métricas, `--healthcheck`, analizadores y Coverlet con umbral.
+- [x] **T6** (S7) · Ruta: `delegated` (paralelo con T5, superficie disjunta `web/src/`, `web/package.json`, `web/vitest.config.ts`, `web/eslint.config.js`) · Estado: `done` · Commit `e202aad` + cierre actual · Cliente API resiliente, accesibilidad WAI-ARIA, `ErrorBoundary`, `copyCode` seguro, ESLint, umbral 90 % y pruebas Vitest (128/14).
+- [x] **T7** (S8) · Ruta: `inline` · Estado: `done` · Commit `e202aad` (E2E en working tree) · Suite Playwright E2E (7 tests) + `@axe-core/playwright` versionada en `web/e2e/` y `.env.e2e.example`.
+- [x] **T8** (S9) · Ruta: `inline` · Estado: `done` · Commit `366f5fa` + cierre actual · Hardening Nginx, Dockerfiles con digest, `docker-compose.yml`, CI obligatorio con build de imágenes y Dependabot.
+- [x] **T9** (S10) · Ruta: `inline` · Estado: `done` · Working tree actual · Documentación viva, ADRs (`0001`–`0006`), fichas `odd/tasks/`, pruebas en stack WSL Podman y verificación de umbrales/benchmarks.
+
+> **Nota de estado:** T7–T9 y las mejoras de cierre están implementados en el árbol de trabajo local, pendientes de commit/push por no haberse autorizado explícitamente.
 
 ## Log
 
@@ -42,3 +44,12 @@
   6. `T-10`: `parser/Dockerfile` ya separaba `dotnet restore` antes de `COPY . ./`; se corrige `backend/Dockerfile` que sí carece de capa caché.
   7. `T-11`: `AnalysisService.cs` tiene 865 líneas (no 758) y `DataLineageAnalyzer.cs` (342 líneas) también presenta reflexión y re-enumeración O(N²).
   8. Mejoras profesionales agregadas: graceful shutdown, `ConcurrencyLimitLayer`/`TimeoutLayer`, `SecretString` en `access_token`, soporte `host:port` en `SQL_ALLOWED_HOSTS`, sin `.expect()` en `parser_client.rs`, Kestrel `MaxRequestBodySize` + `CancellationToken`, React `ErrorBoundary`, `copyCode` seguro, ESLint, fix de caché inmutable de `/theme-init.js` en Nginx, Dependabot.
+- **L3 (2026-12-24):** "cerremos el plan y continua con las mejoras"
+- **Cierre y mejoras adicionales (2026-12-24, working tree pendiente de commit):**
+  1. **Test Rust flaky corregido:** `structured_json_logs_include_request_id_and_never_contain_secrets` se movió a `backend/tests/http_logging.rs` con subscriber global en su propio binario; 5 corridas completas consecutivas en verde (27 tests).
+  2. **Bundle frontend:** `web/src/monaco.ts` importa `editor.api` y solo las contribuciones SQL necesarias; `SqlEditor`, `FlowDiagram`, `DependencyGraphView` y `DataLineageView` se cargan con `React.lazy`/`Suspense`; el chunk inicial bajó de ~6,1 MB a ~277 kB (gzip ~88 kB), Monaco (~3,2 MB) y diagramas (~1,7 MB) quedan bajo demanda. ESLint, 128 tests, cobertura 99,57/96/100/99,76 y smoke 3/3 en verde.
+  3. **Umbrales:** Vitest subido a 90 % en sentencias/ramas/funciones/líneas; parser con `parser.tests/check_coverage.py` (mínimo 75 % líneas / 70 % ramas; real 79,01/75,39) integrado en CI; dependencias Playwright/axe fijadas a versión exacta.
+  4. **Parser:** `AstReflectionHelper` compila y cachea getters (`Expression.Lambda`) en lugar de `PropertyInfo.GetValue`; 67/67 tests y benchmark registrado (`v02` p50 0,804 ms/p95 1,718 ms; `v03` p50 0,721 ms/p95 1,670 ms).
+  5. **Contenedores/CI:** imágenes base fijadas por digest en los tres Dockerfiles, `stop_grace_period: 30s` en Compose, job `containers` que valida `docker compose config` y construye las tres imágenes; parser coverage artifact en CI.
+  6. **Documentación:** `docs/ROADMAP.md`, `docs/SECURITY.md`, `docs/DEPLOYMENT-CHECKLIST.md`, `docs/CHANGELOG.md`, `docs/ARCHITECTURE.md`, `docs/BUILD-STATUS.md`, `docs/API.md`, `README.md`, `odd/tasks/README.md`, ficha del plan y `T-01`–`T-12` actualizados; ADRs `0001`–`0006` creados en el árbol (pendientes de commit).
+  7. **Deuda residual:** rate limiting distribuido para réplicas, exportación/formateador/comparación de versiones, SSO/roles/auditoría y `cargo audit`/`cargo deny` continuo (documentado en `odd/tasks/README.md`).

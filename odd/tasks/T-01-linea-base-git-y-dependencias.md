@@ -23,11 +23,11 @@ Versionar el proyecto en Git con una línea base limpia y garantizar instalacion
 
 ## Criterios de aceptación
 
-- [ ] `git status --ignored` no muestra `.env`, `coverage/`, `.metrics/`, `dist/` ni `target/` como archivos rastreables.
-- [ ] `web/package-lock.json` está versionado y `npm ci` funciona desde cero en `web`.
-- [ ] `web/Dockerfile` falla de forma explícita si falta el lockfile (o lo exige siempre).
-- [ ] `.github/workflows/ci.yml` usa `npm ci`.
-- [ ] Existe un commit inicial limpio y el árbol de trabajo queda sin artefactos temporales.
+- [x] `git status --ignored` no muestra `.env`, `coverage/`, `.metrics/`, `dist/` ni `target/` como archivos rastreables.
+- [x] `web/package-lock.json` está versionado y `npm ci` funciona desde cero en `web`.
+- [x] `web/Dockerfile` falla de forma explícita si falta el lockfile (o lo exige siempre).
+- [x] `.github/workflows/ci.yml` usa `npm ci`.
+- [x] Existe un commit inicial limpio y el árbol de trabajo queda sin artefactos temporales.
 
 ## Verificación
 
@@ -48,3 +48,7 @@ podman run --rm -v ~/sql-studio/web:/app -v sqlstudio_web_node_modules:/app/node
 - No reescribir ni borrar `.env` sin confirmar con el usuario; solo garantizar que no se versiona.
 - El lockfile generado en WSL puede diferir del entorno Windows; validar `npm ci` en ambos si se usan los dos.
 - No hacer `push` ni crear remoto sin confirmación explícita del usuario.
+
+## Estado de cierre (2026-12-24)
+
+Implementado y verificado. Commit base `4fe9591` (`main`, tag `v0.3.0-local`); `.gitignore`, `.gitattributes`, `web/package-lock.json` y `backend/Cargo.lock` versionados; `web/Dockerfile` y CI usan `npm ci`; `.env` y artefactos de build/test quedan fuera de tracking. Validación: `npm ci` + `npm run coverage` + `npm run build` en verde.

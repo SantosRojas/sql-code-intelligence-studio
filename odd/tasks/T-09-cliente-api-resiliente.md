@@ -25,11 +25,11 @@ Hacer que las llamadas del navegador tengan timeout, cancelación y manejo consi
 
 ## Criterios de aceptación
 
-- [ ] Toda llamada de larga duración puede cancelarse desde la UI y con `AbortController`.
-- [ ] Los errores de red y timeout muestran mensajes comprensibles en español y no dejan la UI en estado de carga infinita.
-- [ ] Un 401 limpia la sesión y lleva al formulario de acceso.
-- [ ] `api.ts` tiene pruebas con cobertura ≥ 90 % y no usa `any`.
-- [ ] Las pruebas existentes y E2E siguen en verde.
+- [x] Toda llamada de larga duración puede cancelarse desde la UI y con `AbortController`.
+- [x] Los errores de red y timeout muestran mensajes comprensibles en español y no dejan la UI en estado de carga infinita.
+- [x] Un 401 limpia la sesión y lleva al formulario de acceso.
+- [x] `api.ts` tiene pruebas con cobertura ≥ 90 % y no usa `any`.
+- [x] Las pruebas existentes y E2E siguen en verde.
 
 ## Verificación
 
@@ -41,3 +41,7 @@ cd web && npm run test && npm run coverage && npm run build
 
 - El backend puede tardar hasta 90 s en el mapa recursivo; el timeout del frontend debe ser coherente (p. ej. 100 s) y no cortar antes que la API.
 - Cancelar en el cliente no cancela el trabajo en servidor (Axum no lo detecta automáticamente); documentar esta limitación o evaluar cancelación cooperativa en T-11.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `e202aad`. `web/src/lib/api.ts` expone `ApiError` tipado, timeout con `AbortController`, cancelación de análisis/exploración/búsqueda al cambiar de objeto o cerrar sesión, y limpieza de sesión + evento ante `401`; la UI muestra estado de progreso y botón «Cancelar» para la exploración. `api.test.ts` y el resto de la suite cubren éxito, errores JSON/no JSON, red, timeout/abort y `401` (100 % sentencias en `api.ts`, 99.57 % global). Límite documentado: cancelar en cliente no aborta el trabajo ya iniciado en el servidor.

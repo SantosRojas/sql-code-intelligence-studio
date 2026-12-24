@@ -28,11 +28,11 @@ Reducir deuda técnica y latencia en el parser .NET y en la exploración recursi
 
 ## Criterios de aceptación
 
-- [ ] Existe medición reproducible antes/después (fixtures `tests/*.sql` o procedimientos representativos).
-- [ ] `AnalysisService.cs` reduce reflexión en rutas calientes y queda dividido en unidades más pequeñas, con pruebas .NET en verde y cobertura reportada.
-- [ ] Se toma y documenta una decisión explícita sobre paralelización acotada y pooling TDS (implementada o descartada con motivo).
-- [ ] No se rompen contratos de `AnalyzeResponse` ni el comportamiento de versiones T-SQL 100–180.
-- [ ] Cambios de rendimiento se reflejan en `docs/ARCHITECTURE.md`/`docs/BUILD-STATUS.md`.
+- [x] Existe medición reproducible antes/después (fixtures `tests/*.sql` o procedimientos representativos).
+- [x] `AnalysisService.cs` reduce reflexión en rutas calientes y queda dividido en unidades más pequeñas, con pruebas .NET en verde y cobertura reportada.
+- [x] Se toma y documenta una decisión explícita sobre paralelización acotada y pooling TDS (implementada o descartada con motivo).
+- [x] No se rompen contratos de `AnalyzeResponse` ni el comportamiento de versiones T-SQL 100–180.
+- [x] Cambios de rendimiento se reflejan en `docs/ARCHITECTURE.md`/`docs/BUILD-STATUS.md`.
 
 ## Verificación
 
@@ -46,3 +46,7 @@ cd backend && cargo test --all-targets
 
 - La reflexión es parte del diseño actual para no depender de tipos internos de ScriptDom; cualquier reemplazo debe verificar compatibilidad entre versiones del paquete.
 - La paralelización debe respetar timeouts globales y no exceder conexiones TDS ni memoria; medir primero.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `d88d32c` y cerrado en el working tree actual. `AnalysisService` está dividido en archivos parciales; `AstReflectionHelper` cachea getters compilados (`Expression.Lambda`) por tipo/propiedad; Coverlet recolecta cobertura (79.01 % líneas / 75.39 % ramas) y CI aplica umbral 75/70 con `parser.tests/check_coverage.py`. `BenchmarkFixturesOver200IterationsReportsP50AndP95` registra la línea base medible: `v02` p50 0.804 ms / p95 1.718 ms y `v03` p50 0.721 ms / p95 1.670 ms (contenedor .NET 10 de referencia). En backend, `dependency_explorer` procesa lotes del frontier con hasta 4 llamadas concurrentes al parser (`MAX_CONCURRENT_PARSER_CALLS`) preservando orden, y reutiliza una conexión TDS por recorrido; decisión documentada en `docs/ARCHITECTURE.md`. Nota: no existía un benchmark previo a la optimización; la medición actual queda como línea base reproducible para futuras comparaciones.

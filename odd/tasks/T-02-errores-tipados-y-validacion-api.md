@@ -24,11 +24,11 @@ Sustituir la clasificación de errores por búsqueda de texto en español por un
 
 ## Criterios de aceptación
 
-- [ ] Ningún handler usa `contains`/`starts_with` sobre mensajes para decidir el status HTTP.
-- [ ] `POST /api/sql/test` con host no permitido devuelve `403`; con DTO inválido devuelve `400`; con fallo real de conexión/SQL devuelve `502` o `504`.
-- [ ] `POST /api/sql/object` inexistente devuelve `404` con código estable; sin permiso/definición vacía devuelve el código acordado sin detalles internos.
-- [ ] `POST /api/sql/dependency-graph` no incluye cuerpos de parser ni mensajes internos en la respuesta; timeout propio `504` con `DEPENDENCY_EXPLORATION_TIMEOUT`.
-- [ ] Respuestas de error mantienen el contrato `{ code, message }` (`ApiError`) y están cubiertas por pruebas.
+- [x] Ningún handler usa `contains`/`starts_with` sobre mensajes para decidir el status HTTP.
+- [x] `POST /api/sql/test` con host no permitido devuelve `403`; con DTO inválido devuelve `400`; con fallo real de conexión/SQL devuelve `502` o `504`.
+- [x] `POST /api/sql/object` inexistente devuelve `404` con código estable; sin permiso/definición vacía devuelve el código acordado sin detalles internos.
+- [x] `POST /api/sql/dependency-graph` no incluye cuerpos de parser ni mensajes internos en la respuesta; timeout propio `504` con `DEPENDENCY_EXPLORATION_TIMEOUT`.
+- [x] Respuestas de error mantienen el contrato `{ code, message }` (`ApiError`) y están cubiertas por pruebas.
 
 ## Verificación
 
@@ -42,3 +42,7 @@ Pruebas nuevas: unitarias de conversión `AppError -> Response` y de validación
 
 - Cambiar códigos HTTP puede afectar mensajes mostrados por el frontend (`web/src/lib/api.ts` usa `message`/`error`); mantener compatibilidad del campo `message`.
 - No incluir el SQL analizado ni la contraseña en `tracing::warn!`.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `dda2210` y verificado con `cargo fmt`, `cargo clippy --all-targets -- -D warnings` y 27 pruebas. `AppError` centraliza códigos estables y estados HTTP; los DTOs se validan antes de conectar; `ParserClient` sanea detalles internos y el catálogo público quedó en `docs/API.md`/`docs/CHANGELOG.md`.

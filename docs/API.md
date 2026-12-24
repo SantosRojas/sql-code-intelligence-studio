@@ -8,9 +8,31 @@ Todas las rutas `/api/*` requieren:
 Authorization: Bearer <APP_ACCESS_TOKEN>
 ```
 
+Las respuestas de error usan el contrato uniforme:
+
+```json
+{ "code": "INVALID_INPUT", "message": "El campo ... es obligatorio." }
+```
+
+Códigos HTTP y ejemplos de `code`: `400 INVALID_INPUT`/`EMPTY_SQL`/`UNSUPPORTED_COMPATIBILITY_LEVEL`/`SQL_TOO_LARGE`, `401 UNAUTHORIZED`, `403 HOST_NOT_ALLOWED`, `404 OBJECT_NOT_FOUND`/`DEFINITION_UNAVAILABLE`, `413 SQL_TOO_LARGE`, `422 UNPROCESSABLE_ENTITY`, `429 RATE_LIMITED` (con cabecera `Retry-After`), `502 SQL_UNAVAILABLE`/`PARSER_UNAVAILABLE` y `504 PARSER_TIMEOUT`/`SQL_TIMEOUT`/`DEPENDENCY_EXPLORATION_TIMEOUT`/`REQUEST_TIMEOUT`. Los detalles internos del driver o del parser solo se registran sanitizados; nunca se devuelven al cliente.
+
+Cabeceras de correlación: si el cliente envía un `X-Request-Id` UUID válido se conserva; en caso contrario se genera uno. La API lo devuelve en la respuesta y lo reenvía al parser junto con `traceparent`.
+
 ## GET `/health`
 
 No requiere token. Respuesta: `{ "status": "ok", "service": "sql-code-intelligence-api" }`.
+
+## GET `/health/live`
+
+Liveness sin autenticación. Responde `200` mientras el proceso esté vivo. Es el endpoint recomendado para sondas de liveness y healthchecks de contenedor.
+
+## GET `/health/ready`
+
+Readiness sin autenticación. Comprueba el parser interno con timeout corto y responde `200` con el estado de los componentes o `503` si el parser no está disponible. No abre conexiones TDS a SQL Server.
+
+## GET `/metrics`
+
+Métricas Prometheus de la API (solicitudes, latencia, operaciones SQL, errores de parser y truncamiento del grafo). En Compose el puerto de la API no se publica al host; a través de Nginx la ruta `/metrics` responde `403`. El parser expone su propio `/metrics` solo en la red interna `parser-internal`.
 
 ## GET `/api/auth/check`
 

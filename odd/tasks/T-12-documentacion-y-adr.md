@@ -31,11 +31,11 @@ Alinear la documentación con el estado real del proyecto y registrar las decisi
 
 ## Criterios de aceptación
 
-- [ ] `ROADMAP.md` no marca como pendiente nada ya implementado y viceversa.
-- [ ] `CHANGELOG.md` incluye todos los cambios de la versión actual bajo *Unreleased*.
-- [ ] Existen los ADRs acordados con estado (`Propuesta`/`Aceptada`) y fecha.
-- [ ] `README.md` permite a una persona nueva ejecutar tests, cobertura, build y E2E sin leer el código.
-- [ ] Documentación revisada por exactitud contra el código y el compose actuales (sin variables inexistentes).
+- [x] `ROADMAP.md` no marca como pendiente nada ya implementado y viceversa.
+- [x] `CHANGELOG.md` incluye todos los cambios de la versión actual bajo *Unreleased*.
+- [x] Existen los ADRs acordados con estado (`Propuesta`/`Aceptada`) y fecha.
+- [x] `README.md` permite a una persona nueva ejecutar tests, cobertura, build y E2E sin leer el código.
+- [x] Documentación revisada por exactitud contra el código y el compose actuales (sin variables inexistentes).
 
 ## Verificación
 
@@ -46,3 +46,7 @@ Alinear la documentación con el estado real del proyecto y registrar las decisi
 
 - No convertir la documentación en un diario de cambios; los ADRs explican decisiones y consecuencias, el CHANGELOG resume entregables.
 - Mantener la documentación en español para coherencia con el resto del proyecto.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en el working tree actual. `docs/adr/0001`–`0006` con estado/fecha; `docs/ROADMAP.md` sin marcar como pendiente la vista dividida ni la sincronización bidireccional; `docs/CHANGELOG.md` con sección `Unreleased`; `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/API.md`, `docs/DEPLOYMENT-CHECKLIST.md`, `docs/BUILD-STATUS.md`, `README.md` y `odd/tasks/README.md` alineados con el código y Compose actuales (variables, endpoints, umbrales y conteos reales). Revisión cruzada de variables/endpoints/scripts completada.

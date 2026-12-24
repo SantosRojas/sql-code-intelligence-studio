@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+### Seguridad y robustez de la API
+
+- Errores tipados (`AppError`) con códigos estables (`INVALID_INPUT`, `HOST_NOT_ALLOWED`, `OBJECT_NOT_FOUND`, `RATE_LIMITED`, `PARSER_UNAVAILABLE`, `DEPENDENCY_EXPLORATION_TIMEOUT`, etc.) y validación de DTOs antes de abrir conexiones TDS.
+- `APP_ACCESS_TOKEN` almacenado con `SecretString`, comparación en tiempo constante y `SQL_ALLOWED_HOSTS` con soporte opcional de `host:puerto` e IPv6.
+- Rate limiting por IP con `429` y `Retry-After`, `ConcurrencyLimitLayer`, timeout de solicitudes y apagado ordenado (`SIGTERM`/`SIGINT`).
+- `ParserClient` sin `.expect()`; los detalles del upstream se registran sanitizados y nunca se devuelven al cliente.
+- Endpoints operativos `/health/live`, `/health/ready` y `/metrics` (Prometheus); `/metrics` bloqueado en Nginx.
+- `--healthcheck-ready` nativo en el binario Rust sin depender de `curl`/`wget`.
+
+### Observabilidad y correlación
+
+- Logs JSON en API (`LOG_FORMAT=json|text`) con `service`, `version`, `request_id`, `method`, `route`, `status` y `latency_ms`.
+- Propagación de `X-Request-Id` y `traceparent` entre Nginx, API y parser; Nginx genera un ID si el cliente no lo envía.
+- Pruebas que capturan logs y verifican la ausencia de contraseñas y tokens.
+- Métricas de solicitudes, latencia, operaciones SQL, errores de parser y truncamiento del grafo con etiquetas de baja cardinalidad.
+
+### Parser .NET 10
+
+- Kestrel limitado a 2 MiB por request, `CancellationToken` y timeout de análisis, `--healthcheck` nativo y `/metrics` Prometheus.
+- `AnalysisService` dividido en archivos parciales cohesivos; reflexión en rutas calientes reemplazada por getters compilados cacheados (`AstReflectionHelper`).
+- `[GeneratedRegex]` en análisis de T-SQL y pruebas de contrato/benchmark de fixtures.
+- Cobertura con Coverlet y verificación de umbrales en CI (mínimo 75 % líneas y 70 % ramas; cobertura actual ~79 % / ~75 %).
+
+### Frontend
+
+- Cliente API resiliente con `ApiError` tipado, `AbortController`, timeout configurable, limpieza de sesión ante `401` y cancelación de exploraciones/análisis.
+- Accesibilidad WAI-ARIA en pestañas (`tablist`/`tab`/`tabpanel`, flechas, Home/End, roving `tabIndex`), toast con `role`/`aria-live`, `ErrorBoundary`, `copyCode` seguro y contraste ajustado en tema oscuro.
+- Carga diferida (code splitting) de Monaco Editor y de las vistas de diagrama/dependencias/linaje; el bundle inicial baja de ~6,1 MB a ~277 kB (más chunks bajo demanda).
+- Suite Vitest ampliada (128 pruebas en 14 archivos) con umbrales de cobertura de 90 % en sentencias, ramas, funciones y líneas.
+- Suite E2E Playwright versionada con escenarios de temas, vista dividida/sincronización, navegación, toast y accesibilidad con `@axe-core/playwright`.
+- ESLint con reglas de React Hooks y `jsx-a11y`; dependencias de desarrollo fijadas a versiones exactas.
+
+### Contenedores, CI y documentación
+
+- Nginx con fix de caché inmutable para `/theme-init.js`, correlación, `limit_req`, CSP sin `'unsafe-eval'`, `COOP`/`CORP` y `client_max_body_size`.
+- Compose con healthchecks, `depends_on: service_healthy`, límites de CPU/RAM/pids, rotación de logs y `stop_grace_period: 30s`.
+- Imágenes base fijadas por digest; Dockerfiles con caché de dependencias; `npm ci` obligatorio.
+- CI con `fmt`, `clippy -D warnings`, pruebas Rust, cobertura .NET con umbrales, Vitest con umbrales, ESLint, build, auditoría npm, smoke E2E, validación de Compose y build de las tres imágenes; Dependabot semanal.
+- ADRs `docs/adr/0001`–`0006`, documentación viva actualizada y plan `odd/tasks` cerrado.
+- Corregido test Rust intermitente de logging (`structured_json_logs_include_request_id_and_never_contain_secrets`) aislándolo en su propio binario de test con subscriber global.
+
 ## 0.3.0 — Dependencias recursivas y linaje de datos
 
 - Se agregan partes estructuradas de nombres de objeto: servidor, base de datos, esquema y objeto.
@@ -10,6 +53,14 @@
 - Tablas se muestran como hojas; referencias no resueltas y externas se distinguen visualmente.
 - Se agregan las vistas interactivas «Mapa recursivo» y «Linaje» con React Flow y ELK.js.
 - Se agregan pruebas de referencia para linaje INSERT/SELECT, CREATE VIEW, nombres estructurados de dependencias y SQL dinámico.
+
+### Endurecimiento y calidad (Unreleased)
+
+- Errores tipados, logs JSON con correlación y redacción, endpoints `/health/live`, `/health/ready` y `/metrics`, rate limiting, timeouts y límites de concurrencia.
+- Frontend con cliente API resiliente, WAI-ARIA, `ErrorBoundary`, umbral de cobertura del 90 % y carga diferida de Monaco/diagramas.
+- Parser con `AnalysisService` dividido, getters compilados cacheados, Coverlet y cobertura medida (~79 % líneas / ~75 % ramas).
+- Suite E2E Playwright con axe-core, dependencias exactas en frontend, imágenes Docker fijadas por digest y CI con validación de Compose/build de imágenes.
+- Documentación viva y ADRs `0001`–`0006`; test de logging Rust aislado en su propio binario para eliminar intermitencias.
 
 ### Limitaciones conocidas
 

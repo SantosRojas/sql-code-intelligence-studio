@@ -2,7 +2,7 @@
 
 ## Contexto
 
-SQL Code Intelligence Studio es una herramienta de lectura y comprensión estática de objetos SQL Server. No ejecuta módulos ni modifica bases de datos.
+SQL Code Intelligence Studio es una herramienta de lectura y comprensión estática de objetos SQL Server. No ejecuta módulos ni modifica bases de datos. Las decisiones relevantes están registradas en `docs/adr/`.
 
 ## Límites de responsabilidad
 
@@ -10,47 +10,51 @@ SQL Code Intelligence Studio es una herramienta de lectura y comprensión estát
 
 - Captura conexión SQL y token de acceso.
 - Mantiene credenciales SQL en memoria; el token de acceso se conserva en `sessionStorage`.
-- Presenta objetos y definiciones en Monaco Editor.
+- Presenta objetos y definiciones en Monaco Editor, cargado de forma diferida; las vistas de diagrama, dependencias y linaje se dividen en chunks bajo demanda.
 - Renderiza nodos y aristas mediante React Flow.
 - Organiza los grafos con ELK.js y diferencia flujo de control, dependencias y linaje.
-- Solicita el mapa recursivo solo cuando el usuario abre esa vista.
+- Solicita el mapa recursivo solo cuando el usuario lo pide y permite cancelar la petición.
+- Organiza el estado en hooks: `useStudioTheme`, `useSplitRatio`, `useSidebarCollapsed`, `useWorkspaceFullscreen` y `useCodeFlowSync`.
+- Cliente HTTP en `web/src/lib/api.ts` con `ApiError`, timeout, `AbortController`, eventos de sesión expirada y limpieza ante `401`.
+- Pruebas: Vitest + Testing Library + jsdom con cobertura V8 y umbrales del 90 %; E2E en `web/e2e/` con Playwright y axe-core.
 
 ### API (`backend`)
 
-- Axum expone endpoints HTTP y valida el token bearer.
-- Tiberius conecta a SQL Server por TCP con TDS 7.3 y rustls.
-- Las búsquedas usan consultas estáticas y parámetros TDS.
-- Solo consulta metadatos y definiciones.
-- Reutiliza una sesión TDS durante cada recorrido recursivo.
-- Aplica límites estrictos al recorrido y no sigue dependencias a otras bases/servidores.
-- Reqwest comunica la API con el parser en una red interna.
-
-No existe endpoint de ejecución SQL genérico.
+- Axum expone endpoints HTTP y valida el token bearer con tiempo constante.
+- Errores centralizados en `AppError` (`application/error.rs`) con códigos estables; los detalles internos solo van a logs sanitizados.
+- Middleware de correlación (`X-Request-Id`/`traceparent`), rate limiting en memoria por IP, límite de concurrencia, timeout y logs JSON opcionales.
+- Endpoints operativos `/health/live`, `/health/ready` (comprueba el parser), `/metrics` Prometheus y `--healthcheck-ready` CLI.
+- Tiberius conecta a SQL Server por TCP con TDS 7.3 y rustls; las credenciales se mantienen en `SecretString` y el host se valida contra `SQL_ALLOWED_HOSTS` antes de abrir el socket.
+- Las búsquedas usan consultas estáticas y parámetros TDS; solo consulta metadatos y definiciones.
+- Reutiliza una sesión TDS durante cada recorrido recursivo y aplica límites de profundidad/nodos y timeout de 90 s.
+- `dependency_explorer` usa un modelo de exploración BFS con conexión TDS reutilizada; las llamadas al parser se procesan en lotes concurrentes acotados (`MAX_CONCURRENT_PARSER_CALLS = 4`) preservando el orden de entrada y respetando los límites y el timeout global.
 
 ### Parser (`parser`)
 
-- ASP.NET Core Minimal API aislada en una red Docker interna.
+- ASP.NET Core Minimal API aislada en la red Docker interna `parser-internal`.
+- Kestrel con límite de request de 2 MiB, timeout/cancelación de análisis, `/health`, `/metrics` y `--healthcheck` nativo.
 - ScriptDom analiza T-SQL y devuelve diagnósticos, dependencias estructuradas, grafo de flujo y linaje estático.
+- `AnalysisService` se divide en archivos parciales (`AnalysisService.cs`, `.Flow.cs`, `.Dependencies.cs`) para separar flujo, resolución de dependencias y utilidades.
+- `AstReflectionHelper` cachea getters compilados por tipo/propiedad en lugar de invocar `PropertyInfo.GetValue` en cada nodo.
 - `DataLineageAnalyzer` identifica orígenes y destinos de sentencias DML y definiciones de vistas; nunca ejecuta SQL.
-- `ControlFlowGraphBuilder` traduce las estructuras relevantes a un modelo intermedio basado en nodos, aristas y salidas pendientes.
-- Las reglas de flujo se implementan en el modelo intermedio, no dependen de nodos visuales React Flow.
+- `ControlFlowGraphBuilder` traduce las estructuras relevantes a un modelo intermedio de nodos, aristas y salidas pendientes.
 - Límites de nodos/aristas evitan respuestas excesivas.
 
 ### Pruebas (`parser.tests`)
 
-Las pruebas ejercitan la salida pública `AnalyzeResponse`, no métodos internos. Verifican que las ramas y ciclos produzcan aristas con semántica y que rutas terminadas no se conecten accidentalmente a sentencias posteriores.
+Las pruebas ejercitan la salida pública `AnalyzeResponse`, no métodos internos. Verifican ramas y ciclos, contratos JSON, fixtures representativos, benchmark de p50/p95 y cobertura con Coverlet.
 
 ## Flujo de una consulta
 
 1. El navegador prueba una conexión SQL.
-2. La API consulta metadatos y busca objetos.
+2. La API valida el DTO y la allowlist, consulta metadatos y busca objetos.
 3. Recupera la definición desde `sys.sql_modules.definition`.
 4. El navegador envía el texto al endpoint `/api/analyze`.
-5. La API reenvía el contenido al parser interno.
+5. La API lo reenvía al parser interno con el `X-Request-Id`.
 6. ScriptDom crea el AST.
 7. El constructor del grafo crea nodos, salidas, ramas, ciclos, convergencias y aristas.
 8. El analizador de linaje asocia referencias fuente con destinos sintácticos conocidos.
-9. Bajo demanda, el caso de uso `dependency_explorer` recorre las dependencias con una cola BFS, deduplicación, conexión TDS reutilizada y límites duros.
+9. Bajo demanda, el caso de uso `dependency_explorer` recorre dependencias con cola BFS, deduplicación, conexión TDS reutilizada y límites duros.
 10. La API devuelve los modelos intermedios y React Flow/ELK.js los presenta.
 
 ## Decisiones y trade-offs
@@ -71,12 +75,22 @@ Las ramas describen rutas posibles, no resultados evaluados. Cada sentencia ejec
 
 La API contiene consultas estáticas de metadatos con parámetros y no expone una ruta de ejecución. El usuario SQL recomendado no recibe permisos de lectura de datos ni ejecución de módulos. Esta política se aplica mediante permisos reales de SQL Server.
 
-## Contratos
+### Rendimiento y bundle
+
+- Frontend: Monaco y las vistas con React Flow/ELK.js se cargan con `React.lazy`; el chunk inicial queda en ~277 kB (gzip ~88 kB) y Monaco pesa ~3,2 MB solo al abrir un objeto. `monaco-editor/editor/editor.api` + contribuciones concretas evita registrar lenguajes innecesarios.
+- Parser: la reflexión se limita a tipos de ScriptDom y se resuelve con getters compilados cacheados; el benchmark de fixtures (200 iteraciones) mide p50 ~0.8 ms y p95 ~1.7 ms en el entorno de contenedores de referencia (ver `docs/BUILD-STATUS.md`).
+- Explorador de dependencias: se mantiene una conexión TDS por recorrido y se procesan lotes del frontier con hasta 4 llamadas concurrentes al parser (`analyze_batch`, con orden preservado), acotados por los límites de profundidad/nodos y el timeout global de 90 s.
+
+## Contratos y mapa de código
 
 - Tipos de entrada: `backend/src/http/dto.rs`.
+- Errores tipados: `backend/src/application/error.rs`.
 - Contrato API-parser: `backend/src/infrastructure/parser_client.rs`.
 - Contrato parser: `parser/AnalysisContracts.cs`.
-- Modelo de grafo de control: `parser/AnalysisService.cs`.
+- Modelo de grafo de control: `parser/AnalysisService.Flow.cs`.
 - Linaje: `parser/DataLineageAnalyzer.cs`.
 - Exploración recursiva: `backend/src/application/dependency_explorer.rs`.
-- Tipos de UI: `web/src/lib/types.ts`.
+- Hooks frontend: `web/src/hooks/`.
+- Cliente API y tipos: `web/src/lib/api.ts`, `web/src/lib/types.ts`.
+- Decisiones: `docs/adr/`.
+- Plan de mejora y fichas: `odd/tasks/`.

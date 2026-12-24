@@ -25,11 +25,11 @@ Exponer estado operativo real y métricas cuantificables para detectar fallos de
 
 ## Criterios de aceptación
 
-- [ ] `/health/ready` devuelve `200` con parser disponible y `503` con parser caído o lento.
-- [ ] `/metrics` expone al menos los contadores e histogramas acordados, con cardinalidad acotada (sin etiquetas por usuario, host SQL ni SQL).
-- [ ] `docker compose config` es válido y los tres servicios reportan `healthy`.
-- [ ] Pruebas de readiness y métricas en verde.
-- [ ] `docs/ARCHITECTURE.md` o `docs/API.md` documenta endpoints operativos y política de exposición.
+- [x] `/health/ready` devuelve `200` con parser disponible y `503` con parser caído o lento.
+- [x] `/metrics` expone al menos los contadores e histogramas acordados, con cardinalidad acotada (sin etiquetas por usuario, host SQL ni SQL).
+- [x] `docker compose config` es válido y los tres servicios reportan `healthy`.
+- [x] Pruebas de readiness y métricas en verde.
+- [x] `docs/ARCHITECTURE.md` o `docs/API.md` documenta endpoints operativos y política de exposición.
 
 ## Verificación
 
@@ -46,3 +46,7 @@ podman exec sql-code-intelligence-studio_api_1 wget -qO- http://127.0.0.1:8080/m
 
 - No etiquetar métricas con `host`, `database`, `username` ni `objectName`: riesgo de cardinalidad y fuga de información.
 - La comprobación de readiness no debe abrir conexiones TDS a SQL Server en cada sondeo; limitar a la dependencia parser.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `dda2210`/`366f5fa`/`d88d32c`. `/health/live` y `/health/ready` (200/503 según parser) en API; `/metrics` Prometheus en API y parser con etiquetas de baja cardinalidad; Nginx devuelve `403` en `/metrics`; compose define healthchecks nativos (`--healthcheck-ready`, `--healthcheck`), `depends_on: service_healthy`, límites y `stop_grace_period`. Pruebas de readiness/métricas en `http_api.rs` y unidad de métricas en verde.

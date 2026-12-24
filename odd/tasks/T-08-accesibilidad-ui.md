@@ -25,11 +25,11 @@ Cerrar brechas de accesibilidad en notificaciones, pestañas, foco y movimiento 
 
 ## Criterios de aceptación
 
-- [ ] El toast se anuncia a lectores de pantalla (`role`/`aria-live` según severidad) y tiene prueba.
-- [ ] Las pestañas responden a flechas/Home/End y exponen relaciones `aria-controls`/`aria-labelledby`.
-- [ ] `prefers-reduced-motion` desactiva animaciones no esenciales.
-- [ ] Axe no reporta violaciones críticas/serias en login, workspace y pestañas.
-- [ ] No hay regresiones visuales en tema claro/oscuro ni en móvil.
+- [x] El toast se anuncia a lectores de pantalla (`role`/`aria-live` según severidad) y tiene prueba.
+- [x] Las pestañas responden a flechas/Home/End y exponen relaciones `aria-controls`/`aria-labelledby`.
+- [x] `prefers-reduced-motion` desactiva animaciones no esenciales.
+- [x] Axe no reporta violaciones críticas/serias en login, workspace y pestañas.
+- [x] No hay regresiones visuales en tema claro/oscuro ni en móvil.
 
 ## Verificación
 
@@ -44,3 +44,7 @@ npm run e2e
 
 - Cambiar `tabIndex` de las pestañas puede afectar pruebas existentes que usan clic directo; las pruebas E2E deben seguir pasando.
 - No introducir librerías de componentes UI pesadas; mantener el enfoque CSS/hooks actual.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `e202aad` + fix de contraste en `web/src/styles.css` (`--sidebar-muted: #93a5be`). Tabs con `tablist`/`tab`/`tabpanel`, `aria-controls`, `aria-labelledby`, flechas/Home/End y roving `tabIndex`; toast con `role`/`aria-live` y cierre accesible; foco gestionado en fullscreen/diálogos; `prefers-reduced-motion` y `:focus-visible`; `ErrorBoundary`. `accessibility.spec.ts` con `@axe-core/playwright` sin violaciones críticas/serias y 128 pruebas unitarias en verde.

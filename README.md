@@ -25,7 +25,7 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Nombres de dependencias estructurados en servidor, base de datos, esquema y objeto.
 - Detección de funciones escalares definidas por el usuario cuando están calificadas por esquema.
 - Exploración recursiva de procedimientos, vistas y funciones con un grafo interactivo.
-- Reutilización de una conexión SQL por recorrido, en vez de abrir una conexión por cada objeto.
+- Reutilización de una conexión SQL por recorrido y llamadas al parser en lotes concurrentes acotados (máximo 4).
 - Límites duros de profundidad (6) y tamaño (150 nodos); valores iniciales de 3 niveles y 60 nodos.
 - Referencias externas, no resueltas, tablas y sinónimos identificados por estado.
 - Resolución de nombres no calificados limitada al esquema predeterminado y `dbo`, sin selección arbitraria de esquemas homónimos.
@@ -33,6 +33,15 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Análisis estático de linaje para INSERT, UPDATE, DELETE, MERGE, SELECT INTO y CREATE VIEW.
 - Vistas «Mapa recursivo» y «Linaje» construidas con React Flow y ELK.js.
 - Pruebas de referencia para linaje y nombres de dependencias.
+
+## Endurecimiento y calidad incorporados (Unreleased)
+
+- Errores tipados con códigos estables, validación de DTOs antes de conectar a SQL Server y logs JSON con correlación (`X-Request-Id`/`traceparent`) sin registrar secretos.
+- `/health/live`, `/health/ready`, `/metrics` Prometheus, rate limiting (`429` + `Retry-After`), límite de concurrencia, timeout de solicitudes y healthchecks nativos de contenedor.
+- Frontend con cliente API resiliente (timeout, cancelación, `401`), accesibilidad WAI-ARIA, `ErrorBoundary` y Monaco/diagramas cargados de forma diferida.
+- Suite Vitest con umbrales del 90 %, suite E2E Playwright con axe-core, cobertura .NET con umbrales, CI con lint/tests/auditoría/build de imágenes y Dependabot.
+- Contenedores endurecidos (`read_only`, `no-new-privileges`, límites, imágenes fijadas por digest, Nginx con CSP sin `'unsafe-eval'` y `/metrics` bloqueado).
+- Decisiones registradas en `docs/adr/`; plan y fichas de mejora en `odd/tasks/`.
 
 ## Funcionalidades
 
@@ -43,11 +52,13 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Editor Monaco de solo lectura con resaltado SQL, plegado, búsqueda y navegación por líneas.
 - Selección de gramática ScriptDom compatible con SQL Server 2008 (T-SQL 100) y versiones posteriores.
 - Diagrama interactivo con distribución automática ELK.js, zoom, minimapa y selección de nodos.
+- Vista `Código + Diagrama` con divisor accesible y sincronización bidireccional editor↔flujo.
+- Temas claro, oscuro y seguimiento del sistema con persistencia local.
 - Extracción estática de referencias a tablas/vistas, funciones de tabla, funciones escalares cualificadas por esquema y llamadas identificables a procedimientos.
 - Exploración recursiva en la base actual; las tablas se representan como hojas y las dependencias externas no se recorren.
 - Linaje sintáctico entre orígenes y destinos identificables en DML, `SELECT INTO` y definiciones de vistas; el resultado indica cuándo no compone el efecto de procedimientos llamados.
 - Panel de diagnósticos con saltos a líneas del código.
-- Descarga y copia de la definición SQL.
+- Descarga y copia segura de la definición SQL.
 - Token de acceso de aplicación, credenciales SQL no persistidas y red interna para el parser.
 - Despliegue Docker Compose con frontend, API Rust y parser .NET separados.
 
@@ -69,19 +80,21 @@ Nginx (web)
   │ /api/*
   ▼
 Rust API (Axum)
-  ├── Tiberius ───────────────► SQL Server remoto (solo metadatos/definiciones)
+  ├── Tiberius ──► SQL Server remoto (solo metadatos/definiciones)
   └── HTTP interno
         ▼
       .NET 10 Parser Service
-        └── Microsoft ScriptDom ─► AST / Control Flow Graph / dependencias
+        └── Microsoft ScriptDom ──► AST / Control Flow Graph / dependencias / linaje
 ```
 
 | Componente | Responsabilidad |
 |---|---|
-| `web/` | React, TypeScript, Monaco Editor, React Flow y ELK.js. |
+| `web/` | React, TypeScript, Monaco Editor, React Flow, ELK.js y suite E2E. |
 | `backend/` | API Axum, autenticación por token, conexión SQL Server con Tiberius y orquestación. |
-| `parser/` | Servicio .NET 10 con ScriptDom y constructor determinista de flujo. |
-| `parser.tests/` | Pruebas de referencia para flujo de control, dependencias y linaje T-SQL. |
+| `parser/` | Servicio .NET 10 con ScriptDom, constructor determinista de flujo y linaje. |
+| `parser.tests/` | Pruebas de referencia, contrato JSON, benchmark y cobertura del parser. |
+| `docs/` | API, arquitectura, seguridad, operación, roadmap y ADRs (`docs/adr/`). |
+| `odd/tasks/` | Plan de mejora y fichas de cierre. |
 | `docker-compose.yml` | Despliegue de los tres servicios sin publicar API ni parser al host. |
 
 ### Versiones principales fijadas
@@ -89,8 +102,7 @@ Rust API (Axum)
 - Rust edition 2024; Axum 0.8.9; Tiberius 0.13.0 con TDS 7.3 y rustls.
 - .NET 10; Microsoft.SqlServer.TransactSql.ScriptDom 180.154.0.
 - React 19.3; Vite 8.4; Monaco Editor 0.58; React Flow 13.1; ELK.js 0.12.
-
-Para despliegues reproducibles, versiona `web/package-lock.json` y `backend/Cargo.lock` generados por CI después de la primera resolución validada.
+- Frontend con `web/package-lock.json` y backend con `backend/Cargo.lock` versionados; imágenes base fijadas por digest en los Dockerfiles.
 
 ## Requisitos
 
@@ -98,7 +110,7 @@ Para despliegues reproducibles, versiona `web/package-lock.json` y `backend/Carg
 - Acceso de red desde el contenedor API al host SQL Server y su puerto TCP.
 - SQL Server 2008/2008 R2 o posterior; para SQL Server 2008/2008 R2 selecciona T-SQL 100.
 - Usuario SQL dedicado con permisos de conexión y `VIEW DEFINITION` en las bases exploradas.
-- `SQL_ALLOWED_HOSTS` con una lista exacta de hosts/IP autorizados.
+- `SQL_ALLOWED_HOSTS` con una lista exacta de hosts/IP autorizados (opcionalmente `host:puerto`).
 - `APP_ACCESS_TOKEN` de al menos 32 caracteres; se recomienda un secreto aleatorio de 64 caracteres hexadecimales o más.
 
 Las conexiones a versiones antiguas requieren validar sus actualizaciones TLS. No se ofrece un modo que rebaje la conexión a SSL ni TLS obsoleto.
@@ -117,6 +129,7 @@ Abre `http://localhost:8088` y utiliza el token `APP_ACCESS_TOKEN`.
 
 ```bash
 docker compose logs -f web api parser
+curl -i http://localhost:8088/health/ready
 docker compose down
 ```
 
@@ -130,20 +143,28 @@ docker compose down
 6. No publiques puertos del host para `api` ni `parser`; ambos deben permanecer en redes internas.
 7. Valida la ruta de red desde `api` al host SQL Server y realiza pruebas de lectura.
 
-Consulta `docs/DOKPLOY.md`, `docs/SECURITY.md` y `docs/DEPLOYMENT-CHECKLIST.md` antes de producción.
+Consulta `docs/DOKPLOY.md`, `docs/SECURITY.md`, `docs/DEPLOYMENT-CHECKLIST.md` y `docs/adr/` antes de producción.
 
 ## Configuración principal
 
 | Variable | Requerida | Predeterminado | Uso |
 |---|---:|---|---|
-| `APP_ACCESS_TOKEN` | Sí | — | Token compartido para proteger la API. |
-| `SQL_ALLOWED_HOSTS` | Sí | — | Lista separada por comas de hosts/IP exactos permitidos. |
+| `APP_ACCESS_TOKEN` | Sí | — | Token compartido para proteger la API (mínimo 32 caracteres). |
+| `SQL_ALLOWED_HOSTS` | Sí | — | Lista separada por comas de hosts/IP exactos (opcionalmente `host:puerto`). |
 | `API_BIND_ADDRESS` | No | `0.0.0.0:8080` | Escucha interna de la API. |
 | `PARSER_BASE_URL` | No | `http://parser:8081` | Dirección interna del parser. |
-| `PARSER_TIMEOUT_SECONDS` | No | `30` | Timeout del análisis. |
+| `PARSER_TIMEOUT_SECONDS` | No | `30` | Timeout de solicitudes al parser (1–120). |
+| `PARSER_ANALYZE_TIMEOUT_SECONDS` | No | `25` | Timeout interno de análisis en el parser. |
 | `MAX_SQL_LENGTH` | No | `1000000` | Máximo de caracteres SQL por análisis. |
 | `MAX_OBJECTS_PER_SEARCH` | No | `150` | Máximo de objetos por búsqueda. |
 | `CORS_ALLOWED_ORIGIN` | No | `http://localhost:5173` | Origen permitido para desarrollo. |
+| `LOG_FORMAT` | No | `json` | Formato de logs de la API: `json` o `text`. |
+| `RUST_LOG` | No | `info,tower_http=warn` | Filtro de logs de Rust. |
+| `RATE_LIMIT_REQUESTS_PER_MINUTE` | No | `120` | Tasa base del rate limiter por IP en la API. |
+| `RATE_LIMIT_BURST` | No | `30` | Ráfaga permitida por IP en la API. |
+| `MAX_CONCURRENT_REQUESTS` | No | `64` | Límite de solicitudes concurrentes en la API. |
+| `REQUEST_TIMEOUT_SECONDS` | No | `110` | Timeout de solicitud en la API. |
+| `TRUST_PROXY_HEADERS` | No | `true` | Usa IP reenviada por proxy; poner `false` si la API se expone sin proxy. |
 | `APP_PORT` | No | `8088` | Puerto host en el Compose local. |
 
 No incluyas secretos en archivos versionados, capturas, logs ni variables `VITE_*`.
@@ -168,7 +189,10 @@ Todas las rutas `/api/*` requieren `Authorization: Bearer <APP_ACCESS_TOKEN>`.
 
 | Método | Ruta | Función |
 |---|---|---|
-| GET | `/health` | Health check no autenticado. |
+| GET | `/health` | Health check no autenticado (alias de liveness). |
+| GET | `/health/live` | Liveness sin autenticación. |
+| GET | `/health/ready` | Readiness; comprueba el parser interno. |
+| GET | `/metrics` | Métricas Prometheus (solo red interna; `/metrics` público bloqueado en Nginx). |
 | GET | `/api/auth/check` | Valida el token. |
 | POST | `/api/sql/test` | Verifica conexión SQL Server. |
 | POST | `/api/sql/objects` | Busca procedimientos, vistas y funciones. |
@@ -176,7 +200,7 @@ Todas las rutas `/api/*` requieren `Authorization: Bearer <APP_ACCESS_TOKEN>`.
 | POST | `/api/analyze` | Analiza T-SQL y devuelve flujo de control, dependencias, linaje y diagnósticos. |
 | POST | `/api/sql/dependency-graph` | Recorre recursivamente las dependencias del objeto raíz con límites configurables. |
 
-Consulta el contrato detallado en `docs/API.md`. Para probar el analizador con un ejemplo que combina CTE, tabla origen/destino, función escalar y llamada a otro procedimiento, revisa `tests/v03-dependencies-lineage.sql` (fixture de análisis; no lo ejecutes sin adaptar los objetos).
+Consulta el contrato detallado y los códigos de error en `docs/API.md`. Para probar el analizador con un ejemplo que combina CTE, tabla origen/destino, función escalar y llamada a otro procedimiento, revisa `tests/v03-dependencies-lineage.sql` (fixture de análisis; no lo ejecutes sin adaptar los objetos).
 
 ## Alcance del linaje y del grafo recursivo
 
@@ -185,15 +209,28 @@ El linaje se infiere del AST y no representa filas movidas ni operaciones ejecut
 ## Validación
 
 ```bash
-# Parser y pruebas de control de flujo
-dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release
+# Parser y pruebas de control de flujo / linaje / cobertura
+dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release --collect:"XPlat Code Coverage"
+python3 parser.tests/check_coverage.py parser.tests/TestResults --min-line 75 --min-branch 70
 
-# API
-cd backend && cargo test --all-targets && cargo build --release
+# API Rust
+cd backend && cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && cargo build --release
 
-# Frontend (pruebas unitarias con cobertura y build de producción)
-cd web && npm ci && npm run test && npm run coverage && npm run build
+# Frontend (calidad, cobertura, build y E2E)
+cd web && npm ci
+npm run lint
+npm run coverage
+npm run build
+npm run e2e:smoke
+
+# E2E completo contra el stack local (requiere SQL Server de prueba y variables E2E_*)
+E2E_BASE_URL=http://localhost:8088 npm run e2e
+
+# Compose
+docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet
 ```
+
+La suite E2E usa variables documentadas en `.env.e2e.example` (sin credenciales reales). `npm run e2e:smoke` no necesita SQL Server y corre en CI contra `vite preview`; el resto de escenarios requieren el stack local o CI con SQL Server de servicio.
 
 Además de las pruebas automáticas, valida contra instancias SQL Server 2008 R2 y modernas, procedimientos representativos de Intelisis, permisos efectivos, TLS, límites de tamaño y red privada.
 

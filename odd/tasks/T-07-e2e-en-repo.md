@@ -29,12 +29,12 @@ Mover la validación E2E real (hoy fuera del proyecto, en la carpeta temporal de
 
 ## Criterios de aceptación
 
-- [ ] La suite vive en `web/e2e/` y se ejecuta con `npm run e2e` usando solo variables de entorno documentadas.
-- [ ] No hay credenciales reales ni tokens hardcodeados en el repo.
-- [ ] Los escenarios al menos cubren los 46 checks actuales migrados o mejorados.
-- [ ] Existe un subconjunto `e2e:smoke` sin SQL que corre en CI.
-- [ ] `accessibility.spec.ts` pasa sin violaciones axe críticas/serias en las vistas principales.
-- [ ] Después del cambio, la ejecución completa contra `http://localhost:8088` queda en verde.
+- [x] La suite vive en `web/e2e/` y se ejecuta con `npm run e2e` usando solo variables de entorno documentadas.
+- [x] No hay credenciales reales ni tokens hardcodeados en el repo.
+- [x] Los escenarios al menos cubren los 46 checks actuales migrados o mejorados.
+- [x] Existe un subconjunto `e2e:smoke` sin SQL que corre en CI.
+- [x] `accessibility.spec.ts` pasa sin violaciones axe críticas/serias en las vistas principales.
+- [x] Después del cambio, la ejecución completa contra `http://localhost:8088` queda en verde.
 
 ## Verificación
 
@@ -50,3 +50,7 @@ E2E_BASE_URL=http://localhost:8088 npm run e2e
 - El entorno actual requiere Chrome en Windows; en CI usar `npx playwright install --with-deps chromium`.
 - Los specs con SQL sensible deben marcar `test.skip` o `fixme` con motivo si faltan credenciales, nunca fallar de forma silenciosa.
 - Evitar dependencias frágiles en selectores: preferir `getByRole`/`data-testid` estables.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `e202aad` y working tree actual. `web/e2e/` contiene 5 specs con 7 tests (`themes`, `split-sync`, `navigation`, `toast`, `accessibility`), `playwright.config.ts`, `.env.e2e.example` y scripts `e2e`, `e2e:smoke`, `e2e:ui`. Smoke sin SQL 3/3 en verde; suite completa 7/7 contra el stack WSL `http://localhost:8088`. La carga diferida de Monaco/diagramas se incorporó manteniendo los escenarios E2E.

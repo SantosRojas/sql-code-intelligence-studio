@@ -24,11 +24,11 @@ Aplicar ODD en los tres servicios: logs JSON con contexto, identificador de corr
 
 ## Criterios de aceptación
 
-- [ ] Cada petición a `/api/*` produce al menos un log JSON con `request_id`, ruta, método, estado y duración.
-- [ ] Un mismo `X-Request-Id` enviado por el cliente aparece en los logs de API y parser; si no se envía, se genera uno y se devuelve en la respuesta.
-- [ ] Ninguna contraseña, token ni definición SQL completa aparece en logs de API o parser (prueba automatizada).
-- [ ] Errores del parser se registran internamente con detalle, pero el cliente recibe mensaje/código sanitizado.
-- [ ] `docs/SECURITY.md` documenta el catálogo de datos registrados.
+- [x] Cada petición a `/api/*` produce al menos un log JSON con `request_id`, ruta, método, estado y duración.
+- [x] Un mismo `X-Request-Id` enviado por el cliente aparece en los logs de API y parser; si no se envía, se genera uno y se devuelve en la respuesta.
+- [x] Ninguna contraseña, token ni definición SQL completa aparece en logs de API o parser (prueba automatizada).
+- [x] Errores del parser se registran internamente con detalle, pero el cliente recibe mensaje/código sanitizado.
+- [x] `docs/SECURITY.md` documenta el catálogo de datos registrados.
 
 ## Verificación
 
@@ -46,3 +46,7 @@ podman logs --tail 20 sql-code-intelligence-studio_parser_1
 
 - Cambiar el formato de logs puede afectar parsers de log existentes; documentar el cambio en `CHANGELOG.md` (*Unreleased*).
 - Evitar añadir dependencias pesadas de OpenTelemetry en esta tarea; dejar la puerta abierta en el diseño para OTLP futuro.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `dda2210`/`d88d32c`. API con logs JSON (`LOG_FORMAT`), `request_id`/`traceparent` propagados por Nginx y `ParserClient`, parser con logs estructurados y duración sin cuerpos SQL. La prueba `backend/tests/http_logging.rs` captura logs y verifica `request_id` presente y ausencia de contraseña/token; el test se aisló en su propio binario con subscriber global para eliminar la intermitencia en paralelo. Catálogo de datos registrados documentado en `docs/SECURITY.md`.

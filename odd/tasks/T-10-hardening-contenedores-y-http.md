@@ -25,11 +25,11 @@ Endurecer la operación: límites de recursos, imágenes fijadas, revisión de C
 
 ## Criterios de aceptación
 
-- [ ] Los tres contenedores tienen healthcheck y límites de recursos; `docker compose config` valida.
-- [ ] Las imágenes usan versiones fijadas y el build aprovecha caché de dependencias.
-- [ ] La CSP final está justificada en `docs/SECURITY.md` y la app pasa E2E sin errores de consola/CSP.
-- [ ] Existe rate limiting activo con prueba de `429`; umbrales configurable por entorno.
-- [ ] `docs/SECURITY.md` y `docs/DEPLOYMENT-CHECKLIST.md` reflejan los controles nuevos.
+- [x] Los tres contenedores tienen healthcheck y límites de recursos; `docker compose config` valida.
+- [x] Las imágenes usan versiones fijadas y el build aprovecha caché de dependencias.
+- [x] La CSP final está justificada en `docs/SECURITY.md` y la app pasa E2E sin errores de consola/CSP.
+- [x] Existe rate limiting activo con prueba de `429`; umbrales configurable por entorno.
+- [x] `docs/SECURITY.md` y `docs/DEPLOYMENT-CHECKLIST.md` reflejan los controles nuevos.
 
 ## Verificación
 
@@ -43,3 +43,7 @@ curl -sI http://localhost:8088/ | grep -iE 'content-security-policy|x-frame|refe
 
 - Endurecer CSP puede romper Monaco; validar con T-07 antes de fusionar. Si no es viable retirar `'unsafe-eval'`, dejar tarea derivada con análisis de impacto.
 - El rate limiting por IP detrás de proxy debe usar la IP real (`X-Forwarded-For` confiable configurado) y no confiar en cabeceras arbitrarias del cliente.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `366f5fa` y cerrado en el working tree actual. Compose con healthchecks, límites CPU/RAM/pids, rotación de logs y `stop_grace_period: 30s`; imágenes base fijadas por digest en los tres Dockerfiles y builds con caché; Nginx con CSP sin `'unsafe-eval'`, `COOP`/`CORP`, rate limit, correlación y `/metrics` bloqueado; API con rate limiting por IP (`429` + `Retry-After`), concurrencia y timeout. CI valida `docker compose config` y construye las tres imágenes. La justificación de CSP, `TRUST_PROXY_HEADERS` y el alcance del rate limiter en memoria están en `docs/SECURITY.md` y `docs/DEPLOYMENT-CHECKLIST.md`.

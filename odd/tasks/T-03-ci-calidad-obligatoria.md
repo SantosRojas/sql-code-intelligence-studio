@@ -24,10 +24,10 @@ Hacer que la integración continua ejecute todas las pruebas y controles de cali
 
 ## Criterios de aceptación
 
-- [ ] El workflow falla si una prueba Vitest falla o la cobertura baja del umbral configurado.
-- [ ] El workflow falla si `cargo fmt --check` o `clippy -D warnings` reporta problemas.
-- [ ] Los tres jobs usan dependencias reproducibles (`Cargo.lock` versionado, `package-lock.json`, NuGet restaurado desde proyecto).
-- [ ] Ejecución verde completa en `push` y `pull_request` (o justificación explícita si `clippy` encuentra deuda existente que se deba dejar para T-11, en cuyo caso se permite `-D warnings` solo tras limpiar o con allowlist documentada y temporal).
+- [x] El workflow falla si una prueba Vitest falla o la cobertura baja del umbral configurado.
+- [x] El workflow falla si `cargo fmt --check` o `clippy -D warnings` reporta problemas.
+- [x] Los tres jobs usan dependencias reproducibles (`Cargo.lock` versionado, `package-lock.json`, NuGet restaurado desde proyecto).
+- [x] Ejecución verde completa en `push` y `pull_request` (o justificación explícita si `clippy` encuentra deuda existente que se deba dejar para T-11, en cuyo caso se permite `-D warnings` solo tras limpiar o con allowlist documentada y temporal).
 
 ## Verificación
 
@@ -41,3 +41,7 @@ Hacer que la integración continua ejecute todas las pruebas y controles de cali
 
 - `Cargo.lock` no aparece en el listado actual de `backend/`; para una aplicación binaria debe versionarse. Verificar antes de cerrar.
 - Si `clippy` produce muchos avisos heredados, abrir tarea derivada en T-11 y dejar evidencia del conteo inicial.
+
+## Estado de cierre (2026-12-24)
+
+Implementado en `366f5fa` y ampliado en el cierre actual. `.github/workflows/ci.yml` ejecuta `backend` (fmt, clippy `-D warnings`, tests, build release), `parser` (build, tests con Coverlet, umbral de cobertura 75/70, auditoría NuGet), `containers` (`docker compose config` + build de las tres imágenes), `frontend` (lint, coverage con umbral 90, build, `npm audit --omit=dev`) y `e2e-smoke`; incluye `concurrency`, cachés y Dependabot semanal.
