@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import ThemeToggle from './components/ThemeToggle';
 import ToastBanner, { type Notice } from './components/ToastBanner';
+import HostSelect from './components/HostSelect';
 import WorkspaceTabs, {
   workspacePanelId,
   workspaceTabId,
@@ -104,6 +105,7 @@ export default function App() {
   const dependencyAbortRef = useRef<AbortController | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const fullscreenButtonRef = useRef<HTMLButtonElement | null>(null);
+  const hostSelectorRef = useRef<HTMLButtonElement | null>(null);
   const wasFullscreenRef = useRef(false);
 
   const { themePreference, resolvedTheme, changeTheme } = useStudioTheme();
@@ -383,6 +385,11 @@ export default function App() {
 
   const connectToSql = async (event: FormEvent) => {
     event.preventDefault();
+    if (allowedHosts.length > 0 && !selectedAllowedHost) {
+      setNotice({ type: 'error', message: 'Selecciona un servidor o IP permitido.' });
+      hostSelectorRef.current?.focus();
+      return;
+    }
     abortAllRequests();
     const connectController = new AbortController();
     searchAbortRef.current = connectController;
@@ -710,7 +717,7 @@ export default function App() {
           theme={resolvedTheme === 'dark' ? 'studio-dark' : 'studio-light'}
           value={activeObject.definition}
           onMount={handleEditorMount}
-          options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, lineHeight: 21, fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace", wordWrap: 'on', scrollBeyondLastLine: false, automaticLayout: true, renderLineHighlight: 'all', contextmenu: true, folding: true, glyphMargin: false, smoothScrolling: true, padding: { top: 16, bottom: 20 }, stickyScroll: { enabled: true } }}
+          options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, lineHeight: 21, fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace", wordWrap: 'on', scrollBeyondLastLine: false, automaticLayout: true, renderLineHighlight: 'all', contextmenu: true, folding: true, glyphMargin: false, smoothScrolling: true, mouseWheelZoom: true, padding: { top: 16, bottom: 20 }, stickyScroll: { enabled: true } }}
         />
       </Suspense>
       {analysis && analysis.diagnostics.length > 0 && (
@@ -769,21 +776,20 @@ export default function App() {
           <form className="connection-form" onSubmit={connectToSql}>
             <label>Servidor o IP
               {allowedHosts.length > 0 ? (
-                <select
+                <HostSelect
+                  triggerRef={hostSelectorRef}
+                  options={allowedHosts}
                   value={selectedAllowedHost}
-                  onChange={(event) => {
-                    const parsed = parseAllowedHostEntry(event.target.value);
+                  invalid={!selectedAllowedHost}
+                  onChange={(entry) => {
+                    const parsed = parseAllowedHostEntry(entry);
                     setConnectionForm((current) => ({
                       ...current,
                       host: parsed.host,
                       port: parsed.port ?? current.port,
                     }));
                   }}
-                  required
-                >
-                  {selectedAllowedHost === '' && <option value="" disabled>Selecciona un host permitido</option>}
-                  {allowedHosts.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
-                </select>
+                />
               ) : (
                 <input value={connectionForm.host} onChange={(event) => updateConnectionField('host', event.target.value)} placeholder="172.0.1.156" required />
               )}
