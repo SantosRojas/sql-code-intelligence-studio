@@ -68,16 +68,16 @@ export default function FlowDiagram({
         'elk.direction': 'DOWN',
         'elk.spacing.nodeNode': '34',
         'elk.layered.spacing.nodeNodeBetweenLayers': '42',
-        'elk.edgeRouting': 'ORTHOGONAL',
-        'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+        'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+        'elk.layered.crossingMinimization.strategy': 'NONE',
         'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
       },
       children: analysis.nodes.map((item) => ({ id: item.id, width: NODE_WIDTH, height: NODE_HEIGHT })),
+      // React Flow draws edge paths and labels; ELK only needs connectivity for node placement.
       edges: analysis.edges.map((edge) => ({
         id: edge.id,
         sources: [edge.source],
         targets: [edge.target],
-        labels: edge.label ? [{ text: edge.label, width: Math.max(34, edge.label.length * 7), height: 18 }] : undefined,
       })),
     };
 
