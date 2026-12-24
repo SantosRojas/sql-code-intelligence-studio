@@ -19,6 +19,7 @@ services:
     networks:
       - public-app
     restart: unless-stopped
+    stop_grace_period: 30s
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -68,6 +69,7 @@ services:
       - public-app
       - parser-internal
     restart: unless-stopped
+    stop_grace_period: 30s
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -99,6 +101,7 @@ services:
     networks:
       - parser-internal
     restart: unless-stopped
+    stop_grace_period: 30s
     security_opt:
       - no-new-privileges:true
     read_only: true

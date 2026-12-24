@@ -53,8 +53,30 @@ jobs:
         run: dotnet build SqlAnalyzer.csproj --configuration Release -warnaserror
       - name: Parser and analysis tests with coverage
         run: dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release --collect:"XPlat Code Coverage"
+      - name: Enforce parser coverage floors
+        run: python3 parser.tests/check_coverage.py parser.tests/TestResults --min-line 75 --min-branch 70
+      - name: Upload parser coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parser-coverage
+          path: parser.tests/TestResults
+          retention-days: 7
       - name: Check vulnerable NuGet packages
         run: dotnet list parser/SqlAnalyzer.csproj package --vulnerable --include-transitive
+
+  containers:
+    name: Container images and compose config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose configuration
+        env:
+          APP_ACCESS_TOKEN: 0123456789abcdef0123456789abcdef0123456789abcdef
+          SQL_ALLOWED_HOSTS: sql01.internal
+        run: docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet
+      - name: Build all service images
+        run: docker compose -f docker-compose.yml -f docker-compose.local.yml build --parallel
 
   frontend:
     name: React frontend
