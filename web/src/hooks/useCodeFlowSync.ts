@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Range } from 'monaco-editor';
-import type { editor as MonacoEditor } from 'monaco-editor';
+import type { editor as MonacoEditor } from 'monaco-editor/editor/editor.api';
 import { findFlowNodeId } from '../lib/flowSync';
 import type { AnalyzeResult, FlowNodeData } from '../lib/types';
 
@@ -53,7 +52,12 @@ function applyFlowDecoration(collection: DecorationCollection | null, node: Flow
     return;
   }
   collection.set([{
-    range: new Range(node.lineStart, 1, Math.max(node.lineEnd, node.lineStart), 1),
+    range: {
+      startLineNumber: node.lineStart,
+      startColumn: 1,
+      endLineNumber: Math.max(node.lineEnd, node.lineStart),
+      endColumn: 1,
+    },
     options: { isWholeLine: true, className: 'flow-line-highlight' },
   }]);
 }

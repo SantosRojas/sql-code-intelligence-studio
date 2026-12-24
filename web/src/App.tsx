@@ -1,14 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import Editor from '@monaco-editor/react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle, ArrowDownToLine, ArrowLeftRight, Braces, Check, ChevronDown, ChevronsLeft,
   CircleHelp, Code2, Columns2, Copy, Database, FileCode2, FileSearch, KeyRound, Layers3,
   LockKeyhole, LogOut, Maximize2, Minimize2, Network, RefreshCw, Search, Server, Settings2,
   ShieldCheck, Table2, Workflow,
 } from 'lucide-react';
-import FlowDiagram from './components/FlowDiagram';
-import DependencyGraphView from './components/DependencyGraphView';
-import DataLineageView from './components/DataLineageView';
 import ThemeToggle from './components/ThemeToggle';
 import ToastBanner, { type Notice } from './components/ToastBanner';
 import WorkspaceTabs, {
@@ -32,6 +28,15 @@ import type {
   AnalyzeResult, ConnectionTestResult, DependencyGraphResult, ObjectKind, SqlConnection,
   SqlObjectDefinition, SqlObjectSummary,
 } from './lib/types';
+
+const SqlEditor = lazy(() => import('./components/SqlEditor'));
+const FlowDiagram = lazy(() => import('./components/FlowDiagram'));
+const DependencyGraphView = lazy(() => import('./components/DependencyGraphView'));
+const DataLineageView = lazy(() => import('./components/DataLineageView'));
+
+function PanelLoading({ label }: { label: string }) {
+  return <div className="panel-loading" role="status" aria-live="polite"><span className="spinner dark" aria-hidden="true" /> {label}</div>;
+}
 
 const initialConnection: SqlConnection = {
   host: '', port: 1433, database: '', username: '', password: '', trustServerCertificate: false,
@@ -532,14 +537,16 @@ export default function App() {
           ) : 'Solo lectura · T-SQL'}
         </span>
       </div>
-      <Editor
-        height="100%"
-        language="sql"
-        theme={resolvedTheme === 'dark' ? 'studio-dark' : 'studio-light'}
-        value={activeObject.definition}
-        onMount={handleEditorMount}
-        options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, lineHeight: 21, fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace", wordWrap: 'on', scrollBeyondLastLine: false, automaticLayout: true, renderLineHighlight: 'all', contextmenu: true, folding: true, glyphMargin: false, smoothScrolling: true, padding: { top: 16, bottom: 20 }, stickyScroll: { enabled: true } }}
-      />
+      <Suspense fallback={<PanelLoading label="Cargando editor SQL…" />}>
+        <SqlEditor
+          height="100%"
+          language="sql"
+          theme={resolvedTheme === 'dark' ? 'studio-dark' : 'studio-light'}
+          value={activeObject.definition}
+          onMount={handleEditorMount}
+          options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, lineHeight: 21, fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace", wordWrap: 'on', scrollBeyondLastLine: false, automaticLayout: true, renderLineHighlight: 'all', contextmenu: true, folding: true, glyphMargin: false, smoothScrolling: true, padding: { top: 16, bottom: 20 }, stickyScroll: { enabled: true } }}
+        />
+      </Suspense>
       {analysis && analysis.diagnostics.length > 0 && (
         <div className="diagnostics-panel">
           <div className="diagnostics-heading"><AlertCircle size={15} /> Diagnósticos del parser ({analysis.diagnostics.length})</div>
@@ -552,13 +559,15 @@ export default function App() {
   ) : null;
 
   const flowPanel = (
-    <FlowDiagram
-      analysis={analysis}
-      theme={resolvedTheme}
-      selectedNodeId={selectedFlowNodeId}
-      revealRequest={flowRevealRequest}
-      onNodeSelect={handleFlowNodeSelect}
-    />
+    <Suspense fallback={<PanelLoading label="Cargando diagrama de flujo…" />}>
+      <FlowDiagram
+        analysis={analysis}
+        theme={resolvedTheme}
+        selectedNodeId={selectedFlowNodeId}
+        revealRequest={flowRevealRequest}
+        onNodeSelect={handleFlowNodeSelect}
+      />
+    </Suspense>
   );
 
   return (
@@ -758,15 +767,19 @@ export default function App() {
                   )}
                 </div>
               ) : activeTab === 'dependency-map' ? (
-                <DependencyGraphView
-                  graph={dependencyGraph}
-                  loading={exploringDependencies}
-                  theme={resolvedTheme}
-                  onEdgeSelect={jumpToLine}
-                  onCancel={cancelDependencyExploration}
-                />
+                <Suspense fallback={<PanelLoading label="Cargando mapa de dependencias…" />}>
+                  <DependencyGraphView
+                    graph={dependencyGraph}
+                    loading={exploringDependencies}
+                    theme={resolvedTheme}
+                    onEdgeSelect={jumpToLine}
+                    onCancel={cancelDependencyExploration}
+                  />
+                </Suspense>
               ) : (
-                <DataLineageView lineage={analysis?.lineage ?? null} theme={resolvedTheme} onLineSelect={jumpToLine} />
+                <Suspense fallback={<PanelLoading label="Cargando linaje de datos…" />}>
+                  <DataLineageView lineage={analysis?.lineage ?? null} theme={resolvedTheme} onLineSelect={jumpToLine} />
+                </Suspense>
               )}
             </div>
             {analysis?.notes && analysis.notes.length > 0 && <div className="analysis-footnotes"><CircleHelp size={14} /><span>{analysis.isFlowComplete ? analysis.notes[0] : `Flujo parcial. ${analysis.notes.find((note) => /trunc|límite|GOTO|inalcanzable|anidamiento|parser encontró/i.test(note)) ?? analysis.notes[0]}`}</span></div>}

@@ -2,17 +2,6 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnalyzeResult, FlowNodeData } from '../lib/types';
 
-vi.mock('monaco-editor', () => ({
-  Range: class MockRange {
-    constructor(
-      public startLineNumber: number,
-      public startColumn: number,
-      public endLineNumber: number,
-      public endColumn: number,
-    ) {}
-  },
-}));
-
 import { useCodeFlowSync, type SqlEditorHandle } from './useCodeFlowSync';
 
 function node(id: string, lineStart: number, lineEnd: number, isSynthetic = false): FlowNodeData {
