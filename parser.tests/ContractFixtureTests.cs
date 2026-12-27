@@ -38,6 +38,18 @@ public sealed class ContractFixtureTests(ITestOutputHelper output)
         Assert.Equal(JsonValueKind.Array, root.GetProperty("dependencies").ValueKind);
         Assert.Equal(JsonValueKind.Array, root.GetProperty("notes").ValueKind);
         Assert.Equal(JsonValueKind.True, root.GetProperty("isFlowComplete").ValueKind);
+        Assert.Equal(JsonValueKind.Array, root.GetProperty("qualityFindings").ValueKind);
+
+        if (root.GetProperty("qualityFindings").GetArrayLength() > 0)
+        {
+            var firstFinding = root.GetProperty("qualityFindings")[0];
+            Assert.True(firstFinding.TryGetProperty("code", out _));
+            Assert.True(firstFinding.TryGetProperty("severity", out _));
+            Assert.True(firstFinding.TryGetProperty("category", out _));
+            Assert.True(firstFinding.TryGetProperty("message", out _));
+            Assert.True(firstFinding.TryGetProperty("line", out _));
+            Assert.True(firstFinding.TryGetProperty("column", out _));
+        }
 
         var firstNode = root.GetProperty("nodes")[0];
         Assert.True(firstNode.TryGetProperty("id", out _));

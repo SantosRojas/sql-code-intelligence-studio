@@ -38,6 +38,7 @@ const SqlEditor = lazy(() => import('./components/SqlEditor'));
 const FlowDiagram = lazy(() => import('./components/FlowDiagram'));
 const DependencyGraphView = lazy(() => import('./components/DependencyGraphView'));
 const DataLineageView = lazy(() => import('./components/DataLineageView'));
+const QualityPanel = lazy(() => import('./components/QualityPanel'));
 
 function PanelLoading({ label }: { label: string }) {
   return <div className="panel-loading" role="status" aria-live="polite"><span className="spinner dark" aria-hidden="true" /> {label}</div>;
@@ -917,6 +918,7 @@ export default function App() {
               <span><Workflow size={14} /> {analysis?.edges.length ?? '—'} conexiones</span>
               <span><Network size={14} /> {analysis?.dependencies.length ?? '—'} dependencias</span>
               <span><Database size={14} /> {analysis?.lineage.edges.length ?? '—'} relaciones de datos</span>
+              <span><ShieldCheck size={14} /> {analysis?.qualityFindings.length ?? '—'} hallazgos de calidad</span>
               <span><Layers3 size={14} /> {analysis?.parserVersion ?? `T-SQL ${compatibilityLevel}`}</span>
             </div>
             <WorkspaceTabs
@@ -925,6 +927,7 @@ export default function App() {
                 nodes: analysis?.nodes.length ?? 0,
                 dependencies: analysis?.dependencies.length ?? 0,
                 lineageEdges: analysis?.lineage.edges.length ?? 0,
+                qualityFindings: analysis?.qualityFindings.length ?? 0,
               }}
               onSelectTab={handleSelectTab}
             />
@@ -994,6 +997,13 @@ export default function App() {
                     theme={resolvedTheme}
                     onEdgeSelect={jumpToLine}
                     onCancel={cancelDependencyExploration}
+                  />
+                </Suspense>
+              ) : activeTab === 'quality' ? (
+                <Suspense fallback={<PanelLoading label="Cargando reglas de calidad…" />}>
+                  <QualityPanel
+                    findings={analysis?.qualityFindings ?? []}
+                    onLineSelect={jumpToLine}
                   />
                 </Suspense>
               ) : (

@@ -19,6 +19,7 @@ export default defineConfig({
         'src/hooks/**/*.ts',
         'src/components/ErrorBoundary.tsx',
         'src/components/LocalSqlDialog.tsx',
+        'src/components/QualityPanel.tsx',
         'src/components/ThemeToggle.tsx',
         'src/components/ToastBanner.tsx',
         'src/components/WorkspaceTabs.tsx',

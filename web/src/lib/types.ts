@@ -117,6 +117,15 @@ export interface DependencyGraphResult {
   notes: string[];
 }
 
+export interface QualityFinding {
+  code: string;
+  severity: 'warning' | 'info' | string;
+  category: string;
+  message: string;
+  line: number;
+  column: number;
+}
+
 export interface AnalyzeResult {
   isValid: boolean;
   parserVersion: string;
@@ -127,6 +136,7 @@ export interface AnalyzeResult {
   notes: string[];
   isFlowComplete: boolean;
   lineage: DataLineage;
+  qualityFindings: QualityFinding[];
 }
 
 export interface ApiErrorPayload {

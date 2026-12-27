@@ -19,6 +19,7 @@ function makeAnalysis(nodes: FlowNodeData[]): AnalyzeResult {
     notes: [],
     isFlowComplete: true,
     lineage: { nodes: [], edges: [], notes: [], isComplete: true },
+    qualityFindings: [],
   };
 }
 

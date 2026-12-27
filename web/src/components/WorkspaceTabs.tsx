@@ -1,12 +1,13 @@
 import { useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { Code2, Columns2, Database, Layers3, Network, Workflow } from 'lucide-react';
+import { Code2, Columns2, Database, Layers3, Network, ShieldCheck, Workflow } from 'lucide-react';
 
-export type TabKey = 'code' | 'split' | 'diagram' | 'dependencies' | 'dependency-map' | 'lineage';
+export type TabKey = 'code' | 'split' | 'diagram' | 'dependencies' | 'dependency-map' | 'lineage' | 'quality';
 
 export interface WorkspaceTabCounts {
   nodes: number;
   dependencies: number;
   lineageEdges: number;
+  qualityFindings: number;
 }
 
 export function workspaceTabId(key: TabKey): string {
@@ -45,6 +46,12 @@ const TAB_DESCRIPTORS: readonly TabDescriptor[] = [
     label: 'Linaje',
     renderIcon: () => <Database size={15} aria-hidden="true" />,
     getCount: (counts) => counts.lineageEdges,
+  },
+  {
+    key: 'quality',
+    label: 'Calidad',
+    renderIcon: () => <ShieldCheck size={15} aria-hidden="true" />,
+    getCount: (counts) => counts.qualityFindings,
   },
 ];
 

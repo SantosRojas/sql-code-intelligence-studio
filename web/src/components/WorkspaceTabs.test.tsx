@@ -15,7 +15,7 @@ function Harness({ initialTab = 'code' }: { initialTab?: TabKey }) {
     <div>
       <WorkspaceTabs
         activeTab={activeTab}
-        counts={{ nodes: 12, dependencies: 4, lineageEdges: 3 }}
+        counts={{ nodes: 12, dependencies: 4, lineageEdges: 3, qualityFindings: 2 }}
         onSelectTab={setActiveTab}
       />
       <div
@@ -35,7 +35,7 @@ describe('WorkspaceTabs', () => {
 
     expect(screen.getByRole('tablist', { name: 'Vistas del objeto' })).toBeTruthy();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(6);
+    expect(tabs).toHaveLength(7);
 
     const expectedKeys: TabKey[] = [
       'code',
@@ -44,6 +44,7 @@ describe('WorkspaceTabs', () => {
       'dependencies',
       'dependency-map',
       'lineage',
+      'quality',
     ];
 
     expectedKeys.forEach((key, index) => {
@@ -73,21 +74,21 @@ describe('WorkspaceTabs', () => {
     expect(screen.getByRole('tabpanel').id).toBe('panel-split');
 
     fireEvent.keyDown(tabs[1], { key: 'End' });
-    expect(tabs[5].getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs[5]);
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('tab-lineage');
+    expect(tabs[6].getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs[6]);
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('tab-quality');
 
     // Wrap forward from last tab to first
-    fireEvent.keyDown(tabs[5], { key: 'ArrowRight' });
+    fireEvent.keyDown(tabs[6], { key: 'ArrowRight' });
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(tabs[0]);
 
     // Wrap backward from first tab to last
     fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' });
-    expect(tabs[5].getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs[5]);
+    expect(tabs[6].getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs[6]);
 
-    fireEvent.keyDown(tabs[5], { key: 'Home' });
+    fireEvent.keyDown(tabs[6], { key: 'Home' });
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(tabs[0]);
 
@@ -105,5 +106,8 @@ describe('WorkspaceTabs', () => {
     fireEvent.click(diagramTab);
     expect(diagramTab.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tabpanel').id).toBe('panel-diagram');
+
+    const qualityTab = screen.getByRole('tab', { name: /^Calidad/ });
+    expect(qualityTab.textContent).toContain('2');
   });
 });

@@ -58,6 +58,9 @@ public sealed partial class AnalysisService
                 : StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
         });
 
+        var qualityFindings = QualityAnalyzer.Analyze(fragment, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
         var lineage = DataLineageAnalyzer.Analyze(fragment, cancellationToken);
         if (parseErrors.Count > 0)
         {
@@ -87,7 +90,8 @@ public sealed partial class AnalysisService
             dependencies,
             notes.Distinct(StringComparer.Ordinal).ToArray(),
             parseErrors.Count == 0 && !graph.WasTruncated && !graph.HasUnresolvedControlFlow,
-            lineage);
+            lineage,
+            qualityFindings);
     }
 
     private static TSqlParser CreateParser(int level) => level switch

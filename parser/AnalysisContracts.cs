@@ -45,6 +45,14 @@ public sealed record DataLineage(
     IReadOnlyList<string> Notes,
     bool IsComplete);
 
+public sealed record QualityFinding(
+    string Code,
+    string Severity,
+    string Category,
+    string Message,
+    int Line,
+    int Column);
+
 public sealed record AnalyzeResponse(
     bool IsValid,
     string ParserVersion,
@@ -54,4 +62,5 @@ public sealed record AnalyzeResponse(
     IReadOnlyList<Dependency> Dependencies,
     IReadOnlyList<string> Notes,
     bool IsFlowComplete,
-    DataLineage Lineage);
+    DataLineage Lineage,
+    IReadOnlyList<QualityFinding> QualityFindings);

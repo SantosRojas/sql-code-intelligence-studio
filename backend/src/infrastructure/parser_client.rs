@@ -105,6 +105,17 @@ pub struct DataLineage {
     pub is_complete: bool,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QualityFinding {
+    pub code: String,
+    pub severity: String,
+    pub category: String,
+    pub message: String,
+    pub line: i32,
+    pub column: i32,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzeResponse {
@@ -119,6 +130,8 @@ pub struct AnalyzeResponse {
     pub is_flow_complete: bool,
     #[serde(default)]
     pub lineage: DataLineage,
+    #[serde(default)]
+    pub quality_findings: Vec<QualityFinding>,
 }
 
 fn default_flow_edge_kind() -> String {
@@ -371,5 +384,35 @@ mod tests {
         assert!(!response.is_flow_complete);
         assert!(!response.nodes[0].is_synthetic);
         assert_eq!(response.edges[0].kind, "normal");
+        assert!(response.quality_findings.is_empty());
+    }
+
+    #[test]
+    fn parser_response_deserializes_quality_findings() {
+        let payload = serde_json::json!({
+            "isValid": true,
+            "parserVersion": "TSql150Parser",
+            "diagnostics": [],
+            "nodes": [],
+            "edges": [],
+            "dependencies": [],
+            "notes": [],
+            "isFlowComplete": true,
+            "qualityFindings": [{
+                "code": "SQL001",
+                "severity": "warning",
+                "category": "estilo",
+                "message": "Evita SELECT *",
+                "line": 3,
+                "column": 8
+            }]
+        });
+
+        let response: AnalyzeResponse =
+            serde_json::from_value(payload).expect("quality findings should deserialize");
+        assert_eq!(response.quality_findings.len(), 1);
+        assert_eq!(response.quality_findings[0].code, "SQL001");
+        assert_eq!(response.quality_findings[0].line, 3);
+        assert_eq!(response.quality_findings[0].column, 8);
     }
 }
