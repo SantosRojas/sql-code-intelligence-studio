@@ -11,7 +11,9 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import { GitBranch, Info } from 'lucide-react';
+import DiagramExportActions from './DiagramExportActions';
 import { useElkLayout } from '../hooks/useElkLayout';
+import { flowToDot, flowToMermaid } from '../lib/diagramExport';
 import type { AnalyzeResult, FlowNodeData } from '../lib/types';
 import { canvasTokens, edgeLook, flowPalette, type ResolvedTheme } from '../lib/theme';
 
@@ -145,6 +147,11 @@ export default function FlowDiagram({
     });
   }, [analysis, theme]);
 
+  const exportDiagrams = useMemo(
+    () => (analysis ? { mermaid: flowToMermaid(analysis), dot: flowToDot(analysis) } : null),
+    [analysis],
+  );
+
   useEffect(() => {
     if (positionedNodes.length === 0) return;
     let frame = 0;
@@ -196,10 +203,19 @@ export default function FlowDiagram({
           <strong>{analysis.nodes.length} nodos</strong>
           <span>{analysis.edges.length} conexiones · Grafo de flujo · {analysis.parserVersion}</span>
         </div>
-        <div className="diagram-status">
-          <span className={`flow-status-dot ${analysis.isFlowComplete ? 'complete' : 'partial'}`} />
-          {analysis.isFlowComplete ? 'Análisis completo' : 'Flujo parcial'}
-          {layouting && <span className="muted-label">Organizando…</span>}
+        <div className="diagram-toolbar-right">
+          <div className="diagram-status">
+            <span className={`flow-status-dot ${analysis.isFlowComplete ? 'complete' : 'partial'}`} />
+            {analysis.isFlowComplete ? 'Análisis completo' : 'Flujo parcial'}
+            {layouting && <span className="muted-label">Organizando…</span>}
+          </div>
+          {exportDiagrams && (
+            <DiagramExportActions
+              mermaid={exportDiagrams.mermaid}
+              dot={exportDiagrams.dot}
+              baseName="flujo-sql"
+            />
+          )}
         </div>
       </div>
       <div className="diagram-canvas">

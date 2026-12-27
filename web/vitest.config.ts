@@ -11,6 +11,7 @@ export default defineConfig({
       reporter: ['text', 'lcov'],
       include: [
         'src/lib/api.ts',
+        'src/lib/diagramExport.ts',
         'src/lib/elkLayout.ts',
         'src/lib/flowSync.ts',
         'src/lib/preferences.ts',
@@ -18,6 +19,7 @@ export default defineConfig({
         'src/lib/sqlMetadata.ts',
         'src/lib/theme.ts',
         'src/hooks/**/*.ts',
+        'src/components/DiagramExportActions.tsx',
         'src/components/ErrorBoundary.tsx',
         'src/components/LocalSqlDialog.tsx',
         'src/components/QualityPanel.tsx',

@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
+import DiagramExportActions from './DiagramExportActions';
 import GraphCanvas from './GraphCanvas';
+import { dependencyGraphToDot, dependencyGraphToMermaid } from '../lib/diagramExport';
 import type { DependencyGraphResult } from '../lib/types';
 import type { ResolvedTheme } from '../lib/theme';
 
@@ -36,6 +38,10 @@ export default function DependencyGraphView({
       ? (isImpact ? 'impacta' : 'metadatos')
       : `${edge.kind} · L${edge.line}`,
   })) ?? [], [graph, isImpact]);
+  const exportDiagrams = useMemo(
+    () => (graph ? { mermaid: dependencyGraphToMermaid(graph), dot: dependencyGraphToDot(graph) } : null),
+    [graph],
+  );
 
   if (loading) {
     return (
@@ -73,7 +79,16 @@ export default function DependencyGraphView({
             ? 'Objetos que referencian al objetivo, directa o indirectamente, según metadatos de SQL Server.'
             : 'Relaciones detectadas estáticamente a partir del objeto raíz.'}</p>
         </div>
-        <span>{graph.maxDepth} niveles máximos</span>
+        <div className="dependency-intro-meta">
+          <span>{graph.maxDepth} niveles máximos</span>
+          {exportDiagrams && (
+            <DiagramExportActions
+              mermaid={exportDiagrams.mermaid}
+              dot={exportDiagrams.dot}
+              baseName={isImpact ? 'impacto' : 'dependencias'}
+            />
+          )}
+        </div>
       </div>
       <GraphCanvas
         nodes={nodes}
