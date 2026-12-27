@@ -9,6 +9,7 @@ interface Props {
   theme: ResolvedTheme;
   onEdgeSelect?: (line: number) => void;
   onCancel?: () => void;
+  mode?: 'dependencies' | 'impact';
 }
 
 export default function DependencyGraphView({
@@ -17,7 +18,9 @@ export default function DependencyGraphView({
   theme,
   onEdgeSelect,
   onCancel,
+  mode = 'dependencies',
 }: Props) {
+  const isImpact = mode === 'impact';
   const nodes = useMemo(() => graph?.nodes.map((node) => ({
     id: node.id,
     title: node.name,
@@ -29,15 +32,17 @@ export default function DependencyGraphView({
     id: edge.id,
     source: edge.source,
     target: edge.target,
-    label: edge.kind === 'metadata' ? 'metadatos' : `${edge.kind} · L${edge.line}`,
-  })) ?? [], [graph]);
+    label: edge.kind === 'metadata'
+      ? (isImpact ? 'impacta' : 'metadatos')
+      : `${edge.kind} · L${edge.line}`,
+  })) ?? [], [graph, isImpact]);
 
   if (loading) {
     return (
       <div className="panel-loading panel-loading-column" role="status" aria-live="polite">
         <div className="panel-loading-row">
           <span className="spinner dark" aria-hidden="true" />
-          <span>Explorando dependencias de forma recursiva…</span>
+          <span>{isImpact ? 'Calculando impacto inverso de forma recursiva…' : 'Explorando dependencias de forma recursiva…'}</span>
         </div>
         <p className="panel-loading-hint">
           Esta operación puede tardar hasta 90 segundos en objetos con múltiples niveles de dependencia.
@@ -51,22 +56,36 @@ export default function DependencyGraphView({
     );
   }
   if (!graph) {
-    return <div className="empty-state"><strong>Mapa de dependencias pendiente</strong><span>Genera el mapa desde la pestaña Dependencias. El recorrido está limitado por profundidad y cantidad de objetos.</span></div>;
+    return (
+      <div className="empty-state">
+        <strong>{isImpact ? 'Impacto inverso pendiente' : 'Mapa de dependencias pendiente'}</strong>
+        <span>Genera el mapa desde la pestaña Dependencias. El recorrido está limitado por profundidad y cantidad de objetos.</span>
+      </div>
+    );
   }
 
   return (
     <div className="analysis-graph-panel">
       <div className="dependency-intro">
-        <div><h2>Mapa recursivo de dependencias</h2><p>Relaciones detectadas estáticamente a partir del objeto raíz.</p></div>
+        <div>
+          <h2>{isImpact ? 'Análisis de impacto inverso' : 'Mapa recursivo de dependencias'}</h2>
+          <p>{isImpact
+            ? 'Objetos que referencian al objetivo, directa o indirectamente, según metadatos de SQL Server.'
+            : 'Relaciones detectadas estáticamente a partir del objeto raíz.'}</p>
+        </div>
         <span>{graph.maxDepth} niveles máximos</span>
       </div>
       <GraphCanvas
         nodes={nodes}
         edges={edges}
         theme={theme}
-        emptyTitle="No hay dependencias visualizables"
-        emptyDescription="No se encontraron referencias estáticas adicionales."
-        footer="Las tablas y sinónimos se muestran como hojas. Los objetos externos, no resueltos o cifrados quedan identificados; SQL dinámico puede ocultar relaciones."
+        emptyTitle={isImpact ? 'Sin impacto detectado' : 'No hay dependencias visualizables'}
+        emptyDescription={isImpact
+          ? 'Ningún objeto de la base referencia al objetivo según sys.sql_expression_dependencies.'
+          : 'No se encontraron referencias estáticas adicionales.'}
+        footer={isImpact
+          ? 'Las flechas van del objeto afectado hacia el objeto referenciado. SQL dinámico, referencias remotas y permisos insuficientes pueden ocultar impacto.'
+          : 'Las tablas y sinónimos se muestran como hojas. Los objetos externos, no resueltos o cifrados quedan identificados; SQL dinámico puede ocultar relaciones.'}
         onEdgeClick={(edgeId) => {
           const edge = graph.edges.find((item) => item.id === edgeId);
           if (edge) onEdgeSelect?.(edge.line);

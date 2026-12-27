@@ -654,6 +654,59 @@ async fn sql_endpoints_validate_inputs_and_allowlist_before_connecting() {
         "UNSUPPORTED_COMPATIBILITY_LEVEL"
     );
 
+    // Impact analysis validates identifiers and the host allowlist before connecting
+    let bad_impact = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/sql/impact")
+                .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "host": "169.254.169.254",
+                        "port": 1433,
+                        "database": "ERP",
+                        "username": "reader",
+                        "password": "secret",
+                        "schemaName": "",
+                        "objectName": "sp_Base"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_impact.status(), StatusCode::BAD_REQUEST);
+
+    let forbidden_impact = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/sql/impact")
+                .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "host": "169.254.169.254",
+                        "port": 1433,
+                        "database": "ERP",
+                        "username": "reader",
+                        "password": "secret",
+                        "schemaName": "dbo",
+                        "objectName": "sp_Base"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbidden_impact.status(), StatusCode::FORBIDDEN);
+
     // Metrics endpoint exports recorded counters
     let metrics_resp = app
         .oneshot(

@@ -726,6 +726,17 @@ pub struct SqlMetadataDependency {
     pub entity_name: String,
 }
 
+/// Module that references a target object according to SQL Server metadata.
+/// Used for reverse impact analysis, where source line numbers are unavailable.
+#[derive(Debug, Clone)]
+pub struct SqlReferencingObject {
+    pub schema_name: String,
+    pub object_name: String,
+    pub object_type: String,
+    pub type_description: String,
+    pub is_encrypted: bool,
+}
+
 /// A single authenticated, allow-listed SQL Server session used by bounded graph
 /// exploration. Reusing one connection avoids opening a new TCP/TDS session for
 /// every dependency discovered by the parser.
@@ -931,6 +942,65 @@ impl SqlMetadataReader {
                     schema_name: optional_string_column(row, 2),
                     entity_name,
                 })
+            })
+            .collect())
+    }
+
+    /// Lists modules that directly reference the target object according to
+    /// `sys.sql_expression_dependencies`. This is the reverse direction used by
+    /// impact analysis; it may omit dynamic SQL and cross-database references.
+    pub async fn list_referencing_objects(
+        &mut self,
+        schema_name: &str,
+        object_name: &str,
+        max_rows: usize,
+    ) -> Result<Vec<SqlReferencingObject>, AppError> {
+        let schema = require_identifier(schema_name, "Nombre de esquema no válido.")?;
+        let name = require_identifier(object_name, "Nombre de objeto no válido.")?;
+        let max_rows = i32::try_from(max_rows.clamp(1, 150)).unwrap_or(150);
+
+        let sql = r#"
+            SELECT DISTINCT TOP (@P3)
+                s.name AS schema_name,
+                o.name AS object_name,
+                o.type AS object_type,
+                o.type_desc AS type_description,
+                CAST(ISNULL(CAST(OBJECTPROPERTYEX(o.object_id, 'IsEncrypted') AS int), 0) AS int) AS is_encrypted
+            FROM sys.sql_expression_dependencies AS d
+            INNER JOIN sys.objects AS target ON target.object_id = d.referenced_id
+            INNER JOIN sys.schemas AS ts ON ts.schema_id = target.schema_id
+            INNER JOIN sys.objects AS o ON o.object_id = d.referencing_id
+            INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+            WHERE ts.name = @P1
+              AND target.name = @P2
+              AND o.is_ms_shipped = 0
+              AND o.type IN ('P', 'V', 'FN', 'IF', 'TF')
+              AND o.object_id <> target.object_id
+            ORDER BY s.name, o.name
+        "#;
+
+        let rows = match timeout(Duration::from_secs(10), async {
+            self.client
+                .query(sql, &[&schema, &name, &max_rows])
+                .await?
+                .into_first_result()
+                .await
+        })
+        .await
+        {
+            Err(_) => return Err(sql_timeout("referencing-objects")),
+            Ok(Err(error)) => return Err(sql_failed(DEPENDENCY_METADATA_MESSAGE, error)),
+            Ok(Ok(rows)) => rows,
+        };
+
+        Ok(rows
+            .iter()
+            .map(|row| SqlReferencingObject {
+                schema_name: string_column(row, 0),
+                object_name: string_column(row, 1),
+                object_type: string_column(row, 2),
+                type_description: string_column(row, 3),
+                is_encrypted: int_column(row, 4) != 0,
             })
             .collect())
     }

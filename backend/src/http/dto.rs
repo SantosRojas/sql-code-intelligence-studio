@@ -123,6 +123,17 @@ pub struct ExploreDependenciesRequest {
     pub compatibility_level: Option<u16>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImpactAnalysisRequest {
+    #[serde(flatten)]
+    pub connection: SqlConnectionRequest,
+    pub schema_name: String,
+    pub object_name: String,
+    pub max_depth: Option<usize>,
+    pub max_nodes: Option<usize>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DependencyGraphNode {
@@ -165,7 +176,7 @@ fn default_compatibility_level() -> u16 {
 #[cfg(test)]
 mod tests {
     use super::{
-        AnalyzeRequest, DependencyGraphResponse, ExploreDependenciesRequest,
+        AnalyzeRequest, DependencyGraphResponse, ExploreDependenciesRequest, ImpactAnalysisRequest,
         SearchDefinitionsRequest, SearchObjectsRequest, SqlDefinitionMatch, SqlObjectSummary,
     };
 
@@ -255,6 +266,26 @@ mod tests {
         assert_eq!(request.object_name, "sp_Root");
         assert_eq!(request.max_depth, Some(4));
         assert_eq!(request.max_nodes, Some(90));
+    }
+
+    #[test]
+    fn impact_request_accepts_connection_and_bounded_options() {
+        let request: ImpactAnalysisRequest = serde_json::from_value(serde_json::json!({
+            "host": "sql.internal",
+            "port": 1433,
+            "database": "ERP",
+            "username": "reader",
+            "password": "secret",
+            "schemaName": "dbo",
+            "objectName": "sp_Base",
+            "maxDepth": 2,
+            "maxNodes": 40
+        }))
+        .expect("valid impact request");
+        assert_eq!(request.schema_name, "dbo");
+        assert_eq!(request.object_name, "sp_Base");
+        assert_eq!(request.max_depth, Some(2));
+        assert_eq!(request.max_nodes, Some(40));
     }
 
     #[test]

@@ -15,7 +15,7 @@ import WorkspaceTabs, {
   type TabKey,
 } from './components/WorkspaceTabs';
 import {
-  analyzeSql, checkAccess, clearAccessToken, exploreDependencyGraph, getAccessToken,
+  analyzeImpact, analyzeSql, checkAccess, clearAccessToken, exploreDependencyGraph, getAccessToken,
   getAllowedHosts, getObject, isApiError, onUnauthorized, searchDefinitions, searchObjects,
   setAccessToken, testConnection,
 } from './lib/api';
@@ -85,6 +85,7 @@ export default function App() {
   const [activeObject, setActiveObject] = useState<SqlObjectDefinition | null>(null);
   const [analysis, setAnalysis] = useState<AnalyzeResult | null>(null);
   const [dependencyGraph, setDependencyGraph] = useState<DependencyGraphResult | null>(null);
+  const [graphMode, setGraphMode] = useState<'dependencies' | 'impact'>('dependencies');
   const [exploringDependencies, setExploringDependencies] = useState(false);
   const [compatibilityLevel, setCompatibilityLevel] = useState(100);
   const [activeTab, setActiveTab] = useState<TabKey>('code');
@@ -587,6 +588,7 @@ export default function App() {
   const loadDependencyGraph = async (
     target: { schemaName: string; objectName: string },
     compatibility: number,
+    mode: 'dependencies' | 'impact' = 'dependencies',
   ) => {
     if (!connection || exploringDependencies) return;
     abortDependencyRequest();
@@ -594,21 +596,36 @@ export default function App() {
     const controller = new AbortController();
     dependencyAbortRef.current = controller;
     const selectedConnection = { ...connection };
+    setGraphMode(mode);
     setExploringDependencies(true);
     try {
-      const graph = await exploreDependencyGraph(
-        selectedConnection,
-        target.schemaName,
-        target.objectName,
-        3,
-        60,
-        compatibility,
-        controller.signal,
-      );
+      const graph = mode === 'impact'
+        ? await analyzeImpact(
+          selectedConnection,
+          target.schemaName,
+          target.objectName,
+          3,
+          60,
+          controller.signal,
+        )
+        : await exploreDependencyGraph(
+          selectedConnection,
+          target.schemaName,
+          target.objectName,
+          3,
+          60,
+          compatibility,
+          controller.signal,
+        );
       if (requestId === dependencyRequestRef.current) setDependencyGraph(graph);
     } catch (error) {
       if (requestId === dependencyRequestRef.current) {
-        reportErrorNotice(error, 'No se pudo construir el mapa de dependencias.');
+        reportErrorNotice(
+          error,
+          mode === 'impact'
+            ? 'No se pudo analizar el impacto inverso.'
+            : 'No se pudo construir el mapa de dependencias.',
+        );
       }
     } finally {
       if (requestId === dependencyRequestRef.current) {
@@ -621,8 +638,17 @@ export default function App() {
   const openDependencyMap = async () => {
     if (!connection || !activeObject || activeObject.isLocal) return;
     setActiveTab('dependency-map');
-    if (dependencyGraph || exploringDependencies) return;
-    await loadDependencyGraph(activeObject, compatibilityLevel);
+    if (exploringDependencies) return;
+    if (dependencyGraph && graphMode === 'dependencies') return;
+    await loadDependencyGraph(activeObject, compatibilityLevel, 'dependencies');
+  };
+
+  const openImpactMap = async () => {
+    if (!connection || !activeObject || activeObject.isLocal) return;
+    setActiveTab('dependency-map');
+    if (exploringDependencies) return;
+    if (dependencyGraph && graphMode === 'impact') return;
+    await loadDependencyGraph(activeObject, compatibilityLevel, 'impact');
   };
 
   const openEncryptedDependencies = async () => {
@@ -1060,6 +1086,7 @@ export default function App() {
                     <div><h2>Objetos relacionados</h2><p>{activeObject.isLocal ? 'Referencias detectadas en la fuente local. La exploración recursiva contra SQL Server no está disponible para fuentes locales.' : 'Referencias directas reconocidas durante el análisis estático del AST.'}</p></div>
                     <div className="dependency-intro-actions">
                       <button type="button" className="secondary-action" onClick={() => void openDependencyMap()} disabled={exploringDependencies || activeObject.isLocal} title={activeObject.isLocal ? 'Disponible solo para objetos recuperados de SQL Server' : undefined}>{exploringDependencies ? 'Explorando…' : 'Explorar recursivamente'} <Layers3 size={14} /></button>
+                      <button type="button" className="secondary-action" onClick={() => void openImpactMap()} disabled={exploringDependencies || activeObject.isLocal} title={activeObject.isLocal ? 'Disponible solo para objetos recuperados de SQL Server' : 'Objetos que dependen de este objeto, directa o indirectamente'}>{exploringDependencies ? 'Explorando…' : 'Impacto inverso'} <ArrowLeftRight size={14} /></button>
                       {exploringDependencies && (
                         <button type="button" className="cancel-action" onClick={cancelDependencyExploration}>Cancelar</button>
                       )}
@@ -1079,6 +1106,7 @@ export default function App() {
                     graph={dependencyGraph}
                     loading={exploringDependencies}
                     theme={resolvedTheme}
+                    mode={graphMode}
                     onEdgeSelect={jumpToLine}
                     onCancel={cancelDependencyExploration}
                   />

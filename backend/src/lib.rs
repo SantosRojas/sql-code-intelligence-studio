@@ -41,6 +41,7 @@ pub fn build_router(state: AppState) -> Result<Router> {
             "/sql/dependency-graph",
             post(handlers::explore_dependencies),
         )
+        .route("/sql/impact", post(handlers::analyze_impact))
         .route("/analyze", post(handlers::analyze_sql))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

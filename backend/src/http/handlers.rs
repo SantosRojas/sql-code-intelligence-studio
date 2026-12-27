@@ -8,10 +8,10 @@ use serde_json::json;
 use tracing::warn;
 
 use crate::{
-    application::{dependency_explorer, error::AppError},
+    application::{dependency_explorer, error::AppError, impact_analyzer},
     http::dto::{
-        AnalyzeRequest, ExploreDependenciesRequest, GetObjectRequest, SearchDefinitionsRequest,
-        SearchObjectsRequest, SqlConnectionRequest,
+        AnalyzeRequest, ExploreDependenciesRequest, GetObjectRequest, ImpactAnalysisRequest,
+        SearchDefinitionsRequest, SearchObjectsRequest, SqlConnectionRequest,
     },
     infrastructure::sqlserver,
     observability::RequestContext,
@@ -184,6 +184,43 @@ pub async fn get_object(
                 .metrics
                 .record_sql_operation("get_object", error.metric_outcome());
             fail(error, "sql-object", ctx.as_ref().map(|Extension(c)| c))
+        }
+    }
+}
+
+pub async fn analyze_impact(
+    State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
+    Json(request): Json<ImpactAnalysisRequest>,
+) -> Response {
+    let ctx_ref = ctx.as_ref().map(|Extension(c)| c);
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(dependency_explorer::EXPLORATION_TIMEOUT_SECONDS),
+        impact_analyzer::analyze(&request, &state.config.sql_allowed_hosts),
+    )
+    .await
+    {
+        Ok(Ok(graph)) => {
+            state.metrics.record_sql_operation("impact", "ok");
+            (StatusCode::OK, Json(graph)).into_response()
+        }
+        Ok(Err(error)) => {
+            state
+                .metrics
+                .record_sql_operation("impact", error.metric_outcome());
+            fail(error, "sql-impact", ctx_ref)
+        }
+        Err(_) => {
+            state.metrics.record_sql_operation("impact", "timeout");
+            fail(
+                AppError::timeout(
+                    "IMPACT_ANALYSIS_TIMEOUT",
+                    "El análisis de impacto superó el tiempo máximo de espera.",
+                    "impact-analysis-90s",
+                ),
+                "sql-impact",
+                ctx_ref,
+            )
         }
     }
 }

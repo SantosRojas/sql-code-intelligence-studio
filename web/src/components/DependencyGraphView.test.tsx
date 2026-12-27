@@ -90,4 +90,24 @@ describe('DependencyGraphView', () => {
 
     expect(screen.getByText('Mapa de dependencias pendiente')).toBeTruthy();
   });
+
+  it('labels reverse impact metadata edges and updates loading copy', () => {
+    const { rerender } = render(
+      <DependencyGraphView graph={encryptedGraph} loading={false} theme="light" mode="impact" />,
+    );
+
+    expect(screen.getByText('Análisis de impacto inverso')).toBeTruthy();
+    const canvas = screen.getByTestId('graph-canvas');
+    expect(canvas.textContent).toContain('impacta');
+    expect(canvas.textContent).not.toContain('metadatos');
+
+    rerender(<DependencyGraphView graph={null} loading theme="dark" mode="impact" />);
+    expect(screen.getByRole('status').textContent).toContain('Calculando impacto inverso');
+  });
+
+  it('shows the impact-specific pending state', () => {
+    render(<DependencyGraphView graph={null} loading={false} theme="light" mode="impact" />);
+
+    expect(screen.getByText('Impacto inverso pendiente')).toBeTruthy();
+  });
 });

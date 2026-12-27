@@ -4,6 +4,7 @@ import {
   ApiError,
   DEFAULT_REQUEST_TIMEOUT_MS,
   DEPENDENCY_GRAPH_TIMEOUT_MS,
+  analyzeImpact,
   analyzeSql,
   checkAccess,
   clearAccessToken,
@@ -129,6 +130,34 @@ describe('api client', () => {
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ ...sampleConnection, query: 'OPENJSON', objectType: 'all', take: 50 }),
+      }),
+    );
+  });
+
+  it('requests reverse impact analysis with bounded depth and node limits', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      rootId: 'object:dbo.sp_base',
+      nodes: [],
+      edges: [],
+      maxDepth: 2,
+      truncated: false,
+      notes: [],
+    }));
+
+    const graph = await analyzeImpact(sampleConnection, 'dbo', 'sp_Base', 2, 40);
+
+    expect(graph.rootId).toBe('object:dbo.sp_base');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sql/impact',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          ...sampleConnection,
+          schemaName: 'dbo',
+          objectName: 'sp_Base',
+          maxDepth: 2,
+          maxNodes: 40,
+        }),
       }),
     );
   });

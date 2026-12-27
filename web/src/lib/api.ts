@@ -345,6 +345,27 @@ export function analyzeSql(
   });
 }
 
+export function analyzeImpact(
+  connection: SqlConnection,
+  schemaName: string,
+  objectName: string,
+  maxDepth = 3,
+  maxNodes = 60,
+  signal?: AbortSignal,
+): Promise<DependencyGraphResult> {
+  return request('/sql/impact', {
+    body: {
+      ...connection,
+      schemaName,
+      objectName,
+      maxDepth,
+      maxNodes,
+    },
+    timeoutMs: DEPENDENCY_GRAPH_TIMEOUT_MS,
+    signal,
+  });
+}
+
 export function exploreDependencyGraph(
   connection: SqlConnection,
   schemaName: string,
