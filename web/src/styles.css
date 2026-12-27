@@ -472,6 +472,36 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .quality-copy strong { color: var(--text-strong); font-size: 11px; }
 .quality-copy span { font-size: 11px; line-height: 1.45; }
 .quality-row small { flex: none; margin-left: auto; color: var(--muted-2); font-size: 10px; font-family: var(--font-mono); }
+.diff-panel { gap: 16px; }
+.diff-input-block { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.diff-input-label { color: var(--text-strong); font-size: 11px; font-weight: 700; }
+.diff-textarea { width: 100%; min-height: 150px; resize: vertical; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; outline: 0; background: var(--bg); color: var(--text-strong); font: 12px/1.55 var(--font-mono); }
+.diff-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.diff-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.diff-file-button { position: relative; overflow: hidden; cursor: pointer; }
+.diff-file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.diff-error { display: flex; align-items: center; gap: 6px; color: var(--danger); font-size: 11px; }
+.diff-results { display: flex; flex-direction: column; gap: 14px; }
+.diff-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.diff-summary-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 13px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+.diff-summary-card span { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.diff-summary-card strong { color: var(--text-strong); font-size: 15px; }
+.diff-summary-card small { color: var(--muted); font-size: 10px; }
+.diff-section h3 { margin: 0 0 8px; color: var(--text-strong); font-size: 11px; }
+.diff-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.diff-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 12px; font-size: 10px; }
+.diff-chip.added { color: var(--success); background: var(--success-soft); }
+.diff-chip.removed { color: var(--danger); background: var(--danger-soft); }
+.diff-viewer { overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); font: 11px/1.55 var(--font-mono); }
+.diff-row { display: grid; grid-template-columns: 42px 42px 18px minmax(0, 1fr); align-items: start; min-width: max-content; }
+.diff-row.added { background: var(--success-soft); }
+.diff-row.removed { background: var(--danger-soft); }
+.diff-line-number { padding: 2px 6px; color: var(--muted-2); text-align: right; user-select: none; border-right: 1px solid var(--border); }
+.diff-marker { padding: 2px 0; text-align: center; font-weight: 700; user-select: none; }
+.diff-row.added .diff-marker { color: var(--success); }
+.diff-row.removed .diff-marker { color: var(--danger); }
+.diff-line-text { display: block; padding: 2px 10px; color: var(--text-secondary); white-space: pre; }
+.spin { animation: spin 1s linear infinite; }
 .empty-state { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); text-align: center; padding: 35px; }
 .empty-state svg { color: var(--muted-2); }
 .empty-state strong { color: var(--text-secondary); font-size: 13px; }

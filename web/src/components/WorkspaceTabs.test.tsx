@@ -35,7 +35,7 @@ describe('WorkspaceTabs', () => {
 
     expect(screen.getByRole('tablist', { name: 'Vistas del objeto' })).toBeTruthy();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(7);
+    expect(tabs).toHaveLength(8);
 
     const expectedKeys: TabKey[] = [
       'code',
@@ -45,6 +45,7 @@ describe('WorkspaceTabs', () => {
       'dependency-map',
       'lineage',
       'quality',
+      'diff',
     ];
 
     expectedKeys.forEach((key, index) => {
@@ -74,21 +75,21 @@ describe('WorkspaceTabs', () => {
     expect(screen.getByRole('tabpanel').id).toBe('panel-split');
 
     fireEvent.keyDown(tabs[1], { key: 'End' });
-    expect(tabs[6].getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs[6]);
-    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('tab-quality');
+    expect(tabs[7].getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs[7]);
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('tab-diff');
 
     // Wrap forward from last tab to first
-    fireEvent.keyDown(tabs[6], { key: 'ArrowRight' });
+    fireEvent.keyDown(tabs[7], { key: 'ArrowRight' });
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(tabs[0]);
 
     // Wrap backward from first tab to last
     fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' });
-    expect(tabs[6].getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs[6]);
+    expect(tabs[7].getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs[7]);
 
-    fireEvent.keyDown(tabs[6], { key: 'Home' });
+    fireEvent.keyDown(tabs[7], { key: 'Home' });
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(tabs[0]);
 

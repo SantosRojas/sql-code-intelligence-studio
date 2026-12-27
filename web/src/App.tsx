@@ -39,6 +39,7 @@ const FlowDiagram = lazy(() => import('./components/FlowDiagram'));
 const DependencyGraphView = lazy(() => import('./components/DependencyGraphView'));
 const DataLineageView = lazy(() => import('./components/DataLineageView'));
 const QualityPanel = lazy(() => import('./components/QualityPanel'));
+const VersionDiffPanel = lazy(() => import('./components/VersionDiffPanel'));
 
 function PanelLoading({ label }: { label: string }) {
   return <div className="panel-loading" role="status" aria-live="polite"><span className="spinner dark" aria-hidden="true" /> {label}</div>;
@@ -1116,6 +1117,15 @@ export default function App() {
                   <QualityPanel
                     findings={analysis?.qualityFindings ?? []}
                     onLineSelect={jumpToLine}
+                  />
+                </Suspense>
+              ) : activeTab === 'diff' ? (
+                <Suspense fallback={<PanelLoading label="Cargando comparador de versiones…" />}>
+                  <VersionDiffPanel
+                    key={`${activeObject.schemaName}.${activeObject.objectName}`}
+                    baseDefinition={activeObject.definition}
+                    baseAnalysis={analysis}
+                    compatibilityLevel={compatibilityLevel}
                   />
                 </Suspense>
               ) : (

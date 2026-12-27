@@ -1,7 +1,7 @@
 import { useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { Code2, Columns2, Database, Layers3, Network, ShieldCheck, Workflow } from 'lucide-react';
+import { ArrowLeftRight, Code2, Columns2, Database, Layers3, Network, ShieldCheck, Workflow } from 'lucide-react';
 
-export type TabKey = 'code' | 'split' | 'diagram' | 'dependencies' | 'dependency-map' | 'lineage' | 'quality';
+export type TabKey = 'code' | 'split' | 'diagram' | 'dependencies' | 'dependency-map' | 'lineage' | 'quality' | 'diff';
 
 export interface WorkspaceTabCounts {
   nodes: number;
@@ -53,6 +53,7 @@ const TAB_DESCRIPTORS: readonly TabDescriptor[] = [
     renderIcon: () => <ShieldCheck size={15} aria-hidden="true" />,
     getCount: (counts) => counts.qualityFindings,
   },
+  { key: 'diff', label: 'Comparar', renderIcon: () => <ArrowLeftRight size={15} aria-hidden="true" /> },
 ];
 
 interface WorkspaceTabsProps {
