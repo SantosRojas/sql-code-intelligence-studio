@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import ELK from 'elkjs/lib/elk.bundled.js';
+import { useEffect, useMemo, useRef } from 'react';
+import type { ElkNode } from 'elkjs/lib/elk-api.js';
 import {
   Background,
   Controls,
@@ -11,6 +11,7 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import { GitBranch, Info } from 'lucide-react';
+import { useElkLayout } from '../hooks/useElkLayout';
 import type { AnalyzeResult, FlowNodeData } from '../lib/types';
 import { canvasTokens, edgeLook, flowPalette, type ResolvedTheme } from '../lib/theme';
 
@@ -39,33 +40,17 @@ export default function FlowDiagram({
   revealRequest = null,
   onNodeSelect,
 }: Props) {
-  const elk = useMemo(() => new ELK(), []);
   const flowNodesById = useMemo(
     () => new Map((analysis?.nodes ?? []).map((node) => [node.id, node] as const)),
     [analysis],
   );
-  const [positionedNodes, setPositionedNodes] = useState<PositionedFlowNode[]>([]);
-  const [layouting, setLayouting] = useState(false);
-  const [layoutError, setLayoutError] = useState(false);
   const flowRef = useRef<ReactFlowInstance | null>(null);
   const lastRevealNonce = useRef<number | null>(null);
   const initialFitDone = useRef(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (!analysis || analysis.nodes.length === 0) {
-      setPositionedNodes([]);
-      setLayoutError(false);
-      setLayouting(false);
-      return;
-    }
-
-    setPositionedNodes([]);
-    setLayoutError(false);
-    setLayouting(true);
-    lastRevealNonce.current = null;
-    initialFitDone.current = false;
-    const graph = {
+  const layoutGraph = useMemo<ElkNode | null>(() => {
+    if (!analysis || analysis.nodes.length === 0) return null;
+    return {
       id: 'sql-control-flow-root',
       layoutOptions: {
         'elk.algorithm': 'layered',
@@ -84,24 +69,23 @@ export default function FlowDiagram({
         targets: [edge.target],
       })),
     };
+  }, [analysis]);
 
-    elk.layout(graph).then((layout) => {
-      if (cancelled) return;
-      const positioned = (layout.children ?? []).flatMap((item): PositionedFlowNode[] => {
-        const source = flowNodesById.get(item.id);
-        if (!source) return [];
-        return [{ id: source.id, x: item.x ?? 0, y: item.y ?? 0, source }];
-      });
-      setPositionedNodes(positioned);
-      setLayouting(false);
-    }).catch(() => {
-      if (cancelled) return;
-      setLayoutError(true);
-      setLayouting(false);
+  const { positions, layouting, layoutError } = useElkLayout(layoutGraph);
+
+  useEffect(() => {
+    lastRevealNonce.current = null;
+    initialFitDone.current = false;
+  }, [analysis]);
+
+  const positionedNodes = useMemo<PositionedFlowNode[]>(() => {
+    if (!analysis) return [];
+    return analysis.nodes.flatMap((source) => {
+      const point = positions.get(source.id);
+      if (!point) return [];
+      return [{ id: source.id, x: point.x, y: point.y, source }];
     });
-
-    return () => { cancelled = true; };
-  }, [analysis, elk, flowNodesById]);
+  }, [analysis, positions]);
 
   const displayNodes = useMemo<Node[]>(() => {
     const canvas = canvasTokens[theme];

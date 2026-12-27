@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import ELK from 'elkjs/lib/elk.bundled.js';
+import { useMemo } from 'react';
+import type { ElkNode } from 'elkjs/lib/elk-api.js';
 import {
   Background,
   Controls,
@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react';
 import { Network } from 'lucide-react';
 import { canvasTokens, graphPalette, type ResolvedTheme } from '../lib/theme';
+import { useElkLayout } from '../hooks/useElkLayout';
 
 export interface GraphNodeInput {
   id: string;
@@ -59,28 +60,14 @@ export default function GraphCanvas({
   onNodeClick,
   onEdgeClick,
 }: Props) {
-  const elk = useMemo(() => new ELK(), []);
   const inputNodesById = useMemo(
     () => new Map(inputNodes.map((node) => [node.id, node] as const)),
     [inputNodes],
   );
-  const [positionedNodes, setPositionedNodes] = useState<PositionedGraphNode[]>([]);
-  const [layouting, setLayouting] = useState(false);
-  const [layoutError, setLayoutError] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (inputNodes.length === 0) {
-      setPositionedNodes([]);
-      setLayoutError(false);
-      setLayouting(false);
-      return;
-    }
-
-    setPositionedNodes([]);
-    setLayouting(true);
-    setLayoutError(false);
-    const graph = {
+  const layoutGraph = useMemo<ElkNode | null>(() => {
+    if (inputNodes.length === 0) return null;
+    return {
       id: 'sql-intelligence-graph',
       layoutOptions: {
         'elk.algorithm': 'layered',
@@ -94,24 +81,15 @@ export default function GraphCanvas({
         .filter((edge) => inputNodesById.has(edge.source) && inputNodesById.has(edge.target))
         .map((edge) => ({ id: edge.id, sources: [edge.source], targets: [edge.target] })),
     };
+  }, [inputNodes, inputNodesById, inputEdges]);
 
-    elk.layout(graph).then((layout) => {
-      if (cancelled) return;
-      const positioned = (layout.children ?? []).flatMap((item): PositionedGraphNode[] => {
-        const source = inputNodesById.get(item.id);
-        if (!source) return [];
-        return [{ id: source.id, x: item.x ?? 0, y: item.y ?? 0, source }];
-      });
-      setPositionedNodes(positioned);
-      setLayouting(false);
-    }).catch(() => {
-      if (cancelled) return;
-      setLayoutError(true);
-      setLayouting(false);
-    });
+  const { positions, layouting, layoutError } = useElkLayout(layoutGraph);
 
-    return () => { cancelled = true; };
-  }, [inputNodes, inputNodesById, inputEdges, elk]);
+  const positionedNodes = useMemo<PositionedGraphNode[]>(() => inputNodes.flatMap((source) => {
+    const point = positions.get(source.id);
+    if (!point) return [];
+    return [{ id: source.id, x: point.x, y: point.y, source }];
+  }), [inputNodes, positions]);
 
   const displayNodes = useMemo<Node[]>(() => positionedNodes.map(({ id, x, y, source }) => {
     const palette = graphPalette(theme, source.status ?? source.kind);

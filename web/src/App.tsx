@@ -1,13 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle, ArrowDownToLine, ArrowLeftRight, Braces, Check, ChevronDown, ChevronsLeft,
   CircleHelp, Code2, Columns2, Copy, Database, FileCode2, FileSearch, KeyRound, Layers3,
   LockKeyhole, LogOut, Maximize2, Minimize2, Network, RefreshCw, Search, Server, Settings2,
-  ShieldCheck, Table2, Workflow, X,
+  ShieldCheck, Table2, Workflow,
 } from 'lucide-react';
 import ThemeToggle from './components/ThemeToggle';
 import ToastBanner, { type Notice } from './components/ToastBanner';
 import HostSelect from './components/HostSelect';
+import LocalSqlDialog, { type LocalSqlAnalysisPayload } from './components/LocalSqlDialog';
 import WorkspaceTabs, {
   workspacePanelId,
   workspaceTabId,
@@ -91,10 +92,6 @@ export default function App() {
   const [showConnection, setShowConnection] = useState(true);
   const [unavailableObject, setUnavailableObject] = useState<UnavailableObject | null>(null);
   const [localSqlOpen, setLocalSqlOpen] = useState(false);
-  const [localSqlText, setLocalSqlText] = useState('');
-  const [localSqlFileName, setLocalSqlFileName] = useState('');
-  const [localSqlError, setLocalSqlError] = useState('');
-  const [localSqlAnalyzing, setLocalSqlAnalyzing] = useState(false);
   const [allowedHosts, setAllowedHosts] = useState<string[]>([]);
   const [allowedHostsError, setAllowedHostsError] = useState('');
 
@@ -109,6 +106,7 @@ export default function App() {
   const fullscreenButtonRef = useRef<HTMLButtonElement | null>(null);
   const hostSelectorRef = useRef<HTMLButtonElement | null>(null);
   const wasFullscreenRef = useRef(false);
+  const copiedTimerRef = useRef<number | null>(null);
 
   const { themePreference, resolvedTheme, changeTheme } = useStudioTheme();
   const {
@@ -175,10 +173,6 @@ export default function App() {
     setNotice(null);
     setUnavailableObject(null);
     setLocalSqlOpen(false);
-    setLocalSqlAnalyzing(false);
-    setLocalSqlError('');
-    setLocalSqlText('');
-    setLocalSqlFileName('');
     setAllowedHosts([]);
     setAllowedHostsError('');
     resetFlowSync();
@@ -194,6 +188,9 @@ export default function App() {
 
   useEffect(() => () => {
     abortAllRequests();
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
   }, [abortAllRequests]);
 
   useEffect(() => {
@@ -270,80 +267,36 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  useEffect(() => {
-    if (!localSqlOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setLocalSqlOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [localSqlOpen]);
-
   const updateConnectionField = <K extends keyof SqlConnection>(key: K, value: SqlConnection[K]) => {
     setConnectionForm((current) => ({ ...current, [key]: value }));
   };
 
   const openLocalSqlDialog = () => {
-    setLocalSqlError('');
+    // Opening the local analyzer supersedes any in-flight analysis of the current object.
+    abortAnalysisRequest();
+    abortDependencyRequest();
+    setExploringDependencies(false);
     setNotice(null);
     setLocalSqlOpen(true);
   };
 
-  const handleLocalSqlFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setLocalSqlError('');
-    try {
-      const text = await file.text();
-      setLocalSqlText(text);
-      setLocalSqlFileName(file.name);
-    } catch {
-      setLocalSqlError('No se pudo leer el archivo seleccionado.');
-    }
-  };
-
-  const analyzeLocalSql = async (event: FormEvent) => {
-    event.preventDefault();
-    const sql = localSqlText;
-    if (!sql.trim()) {
-      setLocalSqlError('Selecciona un archivo .sql o pega el código T-SQL a analizar.');
-      return;
-    }
-    abortAnalysisRequest();
-    abortDependencyRequest();
-    const requestId = analysisRequestRef.current;
-    const controller = new AbortController();
-    analysisAbortRef.current = controller;
-    setLocalSqlAnalyzing(true);
-    setLocalSqlError('');
-    try {
-      const result = await analyzeSql(sql, compatibilityLevel, controller.signal);
-      if (requestId !== analysisRequestRef.current) return;
-      const localObject = createLocalSqlObject(localSqlFileName, sql);
-      setUnavailableObject(null);
-      setActiveObject(localObject);
-      setAnalysis(result);
-      setDependencyGraph(null);
-      setLocalSqlOpen(false);
-      setActiveTab((current) => (current === 'split' ? 'split' : 'code'));
-      resetFlowSync();
-      setNotice({
-        type: result.isValid ? 'info' : 'error',
-        message: result.isValid
-          ? 'Fuente local analizada sin consultar SQL Server.'
-          : 'Fuente local analizada con diagnósticos; revisa el panel de errores.',
-      });
-    } catch (error) {
-      if (requestId === analysisRequestRef.current) {
-        setLocalSqlError(errorMessageOrFallback(error, 'No se pudo analizar la fuente local.'));
-      }
-    } finally {
-      if (requestId === analysisRequestRef.current) {
-        analysisAbortRef.current = null;
-        setLocalSqlAnalyzing(false);
-      }
-    }
-  };
+  const handleLocalSqlAnalyzed = useCallback(({ sql, fileName, result, compatibilityLevel: level }: LocalSqlAnalysisPayload) => {
+    const localObject = createLocalSqlObject(fileName, sql);
+    setUnavailableObject(null);
+    setActiveObject(localObject);
+    setAnalysis(result);
+    setDependencyGraph(null);
+    setCompatibilityLevel(level);
+    setLocalSqlOpen(false);
+    setActiveTab((current) => (current === 'split' ? 'split' : 'code'));
+    resetFlowSync();
+    setNotice({
+      type: result.isValid ? 'info' : 'error',
+      message: result.isValid
+        ? 'Fuente local analizada sin consultar SQL Server.'
+        : 'Fuente local analizada con diagnósticos; revisa el panel de errores.',
+    });
+  }, [resetFlowSync]);
 
   const unlock = async (event: FormEvent) => {
     event.preventDefault();
@@ -647,7 +600,11 @@ export default function App() {
       }
       await navigator.clipboard.writeText(activeObject.definition);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 1600);
     } catch {
       setCopied(false);
       setNotice({
@@ -1052,48 +1009,11 @@ export default function App() {
       </main>
 
       {localSqlOpen && (
-        <div className="modal-backdrop" role="presentation">
-          <form
-            className="local-source-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="local-sql-dialog-title"
-            onSubmit={(event) => void analyzeLocalSql(event)}
-          >
-            <div className="local-source-header">
-              <div>
-                <div className="eyebrow">ANÁLISIS SIN SQL SERVER</div>
-                <h2 id="local-sql-dialog-title">Analizar fuente SQL local</h2>
-              </div>
-              <button type="button" className="icon-button" onClick={() => setLocalSqlOpen(false)} aria-label="Cerrar"><X size={16} /></button>
-            </div>
-            <p className="local-source-hint">Abre un archivo <code>.sql</code> o pega el T-SQL. Se envía solo a <code>/api/analyze</code>; no se consulta SQL Server y el texto no se guarda en el servidor.</p>
-            <label className="local-source-file">
-              <span><FileCode2 size={15} aria-hidden="true" /> Archivo .sql</span>
-              <input type="file" accept=".sql,.txt,text/plain,application/sql" onChange={(event) => void handleLocalSqlFile(event)} />
-            </label>
-            {localSqlFileName && <div className="local-source-filename">Archivo seleccionado: <strong>{localSqlFileName}</strong></div>}
-            <label className="local-source-text-label" htmlFor="local-sql-text">Código T-SQL</label>
-            <textarea
-              id="local-sql-text"
-              className="local-source-text"
-              value={localSqlText}
-              onChange={(event) => setLocalSqlText(event.target.value)}
-              placeholder="CREATE PROCEDURE dbo.demo AS ..."
-              rows={12}
-              spellCheck={false}
-            />
-            <div className="local-source-meta">
-              <label className="compat-select"><span>Parser</span><select value={compatibilityLevel} onChange={(event) => setCompatibilityLevel(Number(event.target.value))}>{COMPATIBILITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><ChevronDown size={13} /></label>
-              <span>{localSqlText.length.toLocaleString('es')} caracteres</span>
-            </div>
-            {localSqlError && <div className="inline-error" role="alert"><AlertCircle size={15} />{localSqlError}</div>}
-            <div className="local-source-actions">
-              <button type="button" className="secondary-button" onClick={() => setLocalSqlOpen(false)} disabled={localSqlAnalyzing}>Cancelar</button>
-              <button type="submit" className="primary-button" disabled={localSqlAnalyzing || !localSqlText.trim()}>{localSqlAnalyzing ? <><span className="spinner" /> Analizando…</> : <><Code2 size={15} /> Analizar fuente local</>}</button>
-            </div>
-          </form>
-        </div>
+        <LocalSqlDialog
+          initialCompatibilityLevel={compatibilityLevel}
+          onClose={() => setLocalSqlOpen(false)}
+          onAnalyzed={handleLocalSqlAnalyzed}
+        />
       )}
     </div>
   );
