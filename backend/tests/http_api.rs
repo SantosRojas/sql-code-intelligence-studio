@@ -517,6 +517,84 @@ async fn sql_endpoints_validate_inputs_and_allowlist_before_connecting() {
     assert_eq!(bad_search.status(), StatusCode::BAD_REQUEST);
     assert_eq!(response_json(bad_search).await["code"], "INVALID_INPUT");
 
+    // Definition search with empty query or invalid type rejects with 400 BEFORE connecting
+    let empty_query = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/sql/definitions")
+                .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "host": "169.254.169.254",
+                        "port": 1433,
+                        "database": "ERP",
+                        "username": "reader",
+                        "password": "secret",
+                        "query": "   "
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(empty_query.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response_json(empty_query).await["code"], "INVALID_INPUT");
+
+    let bad_definition_type = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/sql/definitions")
+                .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "host": "169.254.169.254",
+                        "port": 1433,
+                        "database": "ERP",
+                        "username": "reader",
+                        "password": "secret",
+                        "query": "OPENJSON",
+                        "objectType": "table"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_definition_type.status(), StatusCode::BAD_REQUEST);
+
+    let forbidden_definition = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/sql/definitions")
+                .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "host": "169.254.169.254",
+                        "port": 1433,
+                        "database": "ERP",
+                        "username": "reader",
+                        "password": "secret",
+                        "query": "OPENJSON"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbidden_definition.status(), StatusCode::FORBIDDEN);
+
     // GetObject with empty schema rejects with 400 BEFORE connecting
     let bad_object = app
         .clone()

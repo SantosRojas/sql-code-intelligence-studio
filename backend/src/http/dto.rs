@@ -32,6 +32,18 @@ fn default_object_type() -> String {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SearchDefinitionsRequest {
+    #[serde(flatten)]
+    pub connection: SqlConnectionRequest,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default = "default_object_type")]
+    pub object_type: String,
+    pub take: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GetObjectRequest {
     #[serde(flatten)]
     pub connection: SqlConnectionRequest,
@@ -56,6 +68,20 @@ pub struct SqlObjectSummary {
     pub object_type: String,
     pub type_description: String,
     pub is_encrypted: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlDefinitionMatch {
+    pub schema_name: String,
+    pub object_name: String,
+    pub object_type: String,
+    pub type_description: String,
+    pub is_encrypted: bool,
+    pub match_count: usize,
+    pub first_match_line: usize,
+    pub first_match_column: usize,
+    pub snippet: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -139,8 +165,8 @@ fn default_compatibility_level() -> u16 {
 #[cfg(test)]
 mod tests {
     use super::{
-        AnalyzeRequest, DependencyGraphResponse, ExploreDependenciesRequest, SearchObjectsRequest,
-        SqlObjectSummary,
+        AnalyzeRequest, DependencyGraphResponse, ExploreDependenciesRequest,
+        SearchDefinitionsRequest, SearchObjectsRequest, SqlDefinitionMatch, SqlObjectSummary,
     };
 
     #[test]
@@ -162,6 +188,44 @@ mod tests {
         assert_eq!(request.search, "sp_ventas");
         assert_eq!(request.object_type, "procedure");
         assert_eq!(request.take, Some(25));
+    }
+
+    #[test]
+    fn definition_search_request_flattens_connection_and_defaults_type() {
+        let request: SearchDefinitionsRequest = serde_json::from_value(serde_json::json!({
+            "host": "sql.internal",
+            "port": 1433,
+            "database": "ERP",
+            "username": "reader",
+            "password": "not-a-real-secret",
+            "query": "OPENJSON",
+            "take": 20
+        }))
+        .expect("valid definition search request");
+
+        assert_eq!(request.connection.database, "ERP");
+        assert_eq!(request.query, "OPENJSON");
+        assert_eq!(request.object_type, "all");
+        assert_eq!(request.take, Some(20));
+    }
+
+    #[test]
+    fn definition_match_serializes_camel_case_position() {
+        let matched = SqlDefinitionMatch {
+            schema_name: "dbo".into(),
+            object_name: "sp_Test".into(),
+            object_type: "P".into(),
+            type_description: "SQL_STORED_PROCEDURE".into(),
+            is_encrypted: false,
+            match_count: 2,
+            first_match_line: 7,
+            first_match_column: 12,
+            snippet: "SELECT * FROM OPENJSON(@json)".into(),
+        };
+        let value = serde_json::to_value(matched).expect("serializable match");
+        assert_eq!(value["firstMatchLine"], 7);
+        assert_eq!(value["firstMatchColumn"], 12);
+        assert_eq!(value["matchCount"], 2);
     }
 
     #[test]

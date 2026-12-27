@@ -10,8 +10,8 @@ use tracing::warn;
 use crate::{
     application::{dependency_explorer, error::AppError},
     http::dto::{
-        AnalyzeRequest, ExploreDependenciesRequest, GetObjectRequest, SearchObjectsRequest,
-        SqlConnectionRequest,
+        AnalyzeRequest, ExploreDependenciesRequest, GetObjectRequest, SearchDefinitionsRequest,
+        SearchObjectsRequest, SqlConnectionRequest,
     },
     infrastructure::sqlserver,
     observability::RequestContext,
@@ -133,6 +133,38 @@ pub async fn search_objects(
                 .metrics
                 .record_sql_operation("search", error.metric_outcome());
             fail(error, "sql-search", ctx.as_ref().map(|Extension(c)| c))
+        }
+    }
+}
+
+pub async fn search_definitions(
+    State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
+    Json(request): Json<SearchDefinitionsRequest>,
+) -> Response {
+    match sqlserver::search_definitions(
+        &request,
+        state.config.max_objects_per_search,
+        &state.config.sql_allowed_hosts,
+    )
+    .await
+    {
+        Ok(matches) => {
+            state
+                .metrics
+                .record_sql_operation("search_definitions", "ok");
+            let count = matches.len();
+            (
+                StatusCode::OK,
+                Json(json!({ "items": matches, "count": count })),
+            )
+                .into_response()
+        }
+        Err(error) => {
+            state
+                .metrics
+                .record_sql_operation("search_definitions", error.metric_outcome());
+            fail(error, "sql-definitions", ctx.as_ref().map(|Extension(c)| c))
         }
     }
 }

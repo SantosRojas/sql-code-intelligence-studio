@@ -14,6 +14,7 @@ import {
   isApiError,
   onUnauthorized,
   request,
+  searchDefinitions,
   searchObjects,
   setAccessToken,
   testConnection,
@@ -84,17 +85,21 @@ describe('api client', () => {
       .mockResolvedValueOnce(jsonResponse({ authenticated: true }))
       .mockResolvedValueOnce(jsonResponse({ connected: true, serverName: 'SRV', databaseName: 'Ventas', productVersion: '15.0' }))
       .mockResolvedValueOnce(jsonResponse({ items: [{ schemaName: 'dbo', objectName: 'sp_Test', objectType: 'P', typeDescription: 'SQL_STORED_PROCEDURE' }] }))
+      .mockResolvedValueOnce(jsonResponse({ items: [{ schemaName: 'dbo', objectName: 'sp_Test', objectType: 'P', typeDescription: 'SQL_STORED_PROCEDURE', matchCount: 2, firstMatchLine: 5, firstMatchColumn: 9, snippet: 'SELECT * FROM OPENJSON(@json)' }] }))
       .mockResolvedValueOnce(jsonResponse({ schemaName: 'dbo', objectName: 'sp_Test', objectType: 'P', typeDescription: 'SQL_STORED_PROCEDURE', definition: 'SELECT 1' }))
       .mockResolvedValueOnce(jsonResponse({ isValid: true, parserVersion: '150', diagnostics: [], nodes: [], edges: [], dependencies: [], notes: [], isFlowComplete: true, lineage: { nodes: [], edges: [], notes: [], isComplete: true } }));
 
     await checkAccess();
     const connResult = await testConnection(sampleConnection);
     const items = await searchObjects(sampleConnection, 'sp_', 'procedure');
+    const definitionMatches = await searchDefinitions(sampleConnection, 'OPENJSON', 'all');
     const obj = await getObject(sampleConnection, 'dbo', 'sp_Test');
     const analysis = await analyzeSql('SELECT 1', 150);
 
     expect(connResult.connected).toBe(true);
     expect(items).toHaveLength(1);
+    expect(definitionMatches[0].firstMatchLine).toBe(5);
+    expect(definitionMatches[0].matchCount).toBe(2);
     expect(obj.definition).toBe('SELECT 1');
     expect(analysis.isValid).toBe(true);
 
@@ -116,6 +121,14 @@ describe('api client', () => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(sampleConnection),
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      '/api/sql/definitions',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ ...sampleConnection, query: 'OPENJSON', objectType: 'all', take: 50 }),
       }),
     );
   });

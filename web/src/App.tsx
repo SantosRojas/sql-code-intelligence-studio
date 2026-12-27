@@ -16,8 +16,8 @@ import WorkspaceTabs, {
 } from './components/WorkspaceTabs';
 import {
   analyzeSql, checkAccess, clearAccessToken, exploreDependencyGraph, getAccessToken,
-  getAllowedHosts, getObject, isApiError, onUnauthorized, searchObjects, setAccessToken,
-  testConnection,
+  getAllowedHosts, getObject, isApiError, onUnauthorized, searchDefinitions, searchObjects,
+  setAccessToken, testConnection,
 } from './lib/api';
 import {
   COMPATIBILITY_OPTIONS, compatibilityFromProductVersion, createLocalSqlObject,
@@ -31,7 +31,7 @@ import { useStudioTheme } from './hooks/useStudioTheme';
 import { useWorkspaceFullscreen } from './hooks/useWorkspaceFullscreen';
 import type {
   AnalyzeResult, ConnectionTestResult, DependencyGraphResult, ObjectKind, SqlConnection,
-  SqlObjectDefinition, SqlObjectSummary,
+  SqlDefinitionMatch, SqlObjectDefinition, SqlObjectSummary,
 } from './lib/types';
 
 const SqlEditor = lazy(() => import('./components/SqlEditor'));
@@ -77,6 +77,8 @@ export default function App() {
   const [connectionInfo, setConnectionInfo] = useState<ConnectionTestResult | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [objects, setObjects] = useState<SqlObjectSummary[]>([]);
+  const [definitionMatches, setDefinitionMatches] = useState<SqlDefinitionMatch[]>([]);
+  const [searchMode, setSearchMode] = useState<'objects' | 'definitions'>('objects');
   const [searchText, setSearchText] = useState('');
   const [objectFilter, setObjectFilter] = useState<ObjectKind>('all');
   const [searching, setSearching] = useState(false);
@@ -168,6 +170,8 @@ export default function App() {
     setConnection(null);
     setConnectionInfo(null);
     setObjects([]);
+    setDefinitionMatches([]);
+    setSearchMode('objects');
     setActiveObject(null);
     setAnalysis(null);
     setDependencyGraph(null);
@@ -346,6 +350,37 @@ export default function App() {
     }
   }, [abortSearchRequest, reportErrorNotice]);
 
+  const loadDefinitions = useCallback(async (
+    currentConnection: SqlConnection,
+    query: string,
+    kind: ObjectKind,
+  ) => {
+    if (!query.trim()) {
+      setNotice({ type: 'error', message: 'Escribe una palabra o expresión para buscar en las definiciones.' });
+      return;
+    }
+    abortSearchRequest();
+    const requestId = searchRequestRef.current;
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    setSearching(true);
+    try {
+      const found = await searchDefinitions(currentConnection, query.trim(), kind, controller.signal);
+      if (requestId === searchRequestRef.current) {
+        setDefinitionMatches(found);
+      }
+    } catch (error) {
+      if (requestId === searchRequestRef.current) {
+        reportErrorNotice(error, 'No se pudo buscar en las definiciones.');
+      }
+    } finally {
+      if (requestId === searchRequestRef.current) {
+        searchAbortRef.current = null;
+        setSearching(false);
+      }
+    }
+  }, [abortSearchRequest, reportErrorNotice]);
+
   const connectToSql = async (event: FormEvent) => {
     event.preventDefault();
     if (allowedHosts.length > 0 && !selectedAllowedHost) {
@@ -363,6 +398,7 @@ export default function App() {
     setConnection(null);
     setConnectionInfo(null);
     setObjects([]);
+    setDefinitionMatches([]);
     setActiveObject(null);
     setAnalysis(null);
     setDependencyGraph(null);
@@ -384,7 +420,11 @@ export default function App() {
       setUnavailableObject(null);
       setNotice({ type: 'success', message: `Conexión establecida con ${result.serverName || result.databaseName}.` });
       setShowConnection(false);
-      await loadObjects(establishedConnection, searchText, objectFilter);
+      if (searchMode === 'definitions' && searchText.trim()) {
+        await loadDefinitions(establishedConnection, searchText, objectFilter);
+      } else {
+        await loadObjects(establishedConnection, searchText, objectFilter);
+      }
     } catch (error) {
       if (connectRequestId !== connectRequestRef.current) return;
       setConnection(null);
@@ -401,10 +441,31 @@ export default function App() {
   const runSearch = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!connection) return;
+    if (searchMode === 'definitions') {
+      await loadDefinitions(connection, searchText, objectFilter);
+      return;
+    }
     await loadObjects(connection, searchText, objectFilter);
   };
 
-  const selectObject = async (summary: SqlObjectSummary) => {
+  const changeFilter = (kind: ObjectKind) => {
+    setObjectFilter(kind);
+    if (!connection) return;
+    if (searchMode === 'definitions') {
+      if (searchText.trim()) void loadDefinitions(connection, searchText, kind);
+      return;
+    }
+    void loadObjects(connection, searchText, kind);
+  };
+
+  const changeSearchMode = (mode: 'objects' | 'definitions') => {
+    if (mode === searchMode) return;
+    abortSearchRequest();
+    setSearching(false);
+    setSearchMode(mode);
+  };
+
+  const selectObject = async (summary: SqlObjectSummary, jumpLine?: number) => {
     if (!connection) return;
     abortAnalysisRequest();
     abortDependencyRequest();
@@ -431,7 +492,10 @@ export default function App() {
       setActiveObject(object);
       setAnalyzing(true);
       const result = await analyzeSql(object.definition, compatibilityLevel, controller.signal);
-      if (requestId === analysisRequestRef.current) setAnalysis(result);
+      if (requestId === analysisRequestRef.current) {
+        setAnalysis(result);
+        if (jumpLine) jumpToLine(jumpLine);
+      }
     } catch (error) {
       if (requestId === analysisRequestRef.current) {
         if (isApiError(error) && isUnavailableDefinitionCode(error.code)) {
@@ -779,21 +843,41 @@ export default function App() {
         )}
 
         <div className="sidebar-divider" />
-        <div className="object-heading"><div className="sidebar-section-label">EXPLORADOR DE OBJETOS</div><span className="count-pill">{objects.length}</span></div>
+        <div className="object-heading"><div className="sidebar-section-label">EXPLORADOR DE OBJETOS</div><span className="count-pill">{searchMode === 'definitions' ? definitionMatches.length : objects.length}</span></div>
         {connection && (
           <>
+            <div className="search-mode-row" role="group" aria-label="Modo de búsqueda">
+              <button type="button" className={searchMode === 'objects' ? 'filter-chip active' : 'filter-chip'} aria-pressed={searchMode === 'objects'} onClick={() => changeSearchMode('objects')}>Por nombre</button>
+              <button type="button" className={searchMode === 'definitions' ? 'filter-chip active' : 'filter-chip'} aria-pressed={searchMode === 'definitions'} onClick={() => changeSearchMode('definitions')}>En definiciones</button>
+            </div>
             <form className="object-search" onSubmit={runSearch}>
-              <Search size={15} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Buscar por nombre…" aria-label="Buscar objetos por nombre" /><button type="submit" aria-label="Buscar" disabled={searching}><Search size={14} /></button>
+              <Search size={15} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder={searchMode === 'definitions' ? 'Buscar en código T-SQL…' : 'Buscar por nombre…'} aria-label={searchMode === 'definitions' ? 'Buscar en definiciones T-SQL' : 'Buscar objetos por nombre'} /><button type="submit" aria-label="Buscar" disabled={searching}><Search size={14} /></button>
             </form>
             <div className="filter-row">
               {(['all', 'procedure', 'view', 'function'] as ObjectKind[]).map((kind) => (
-                <button type="button" key={kind} className={objectFilter === kind ? 'filter-chip active' : 'filter-chip'} onClick={() => { setObjectFilter(kind); void loadObjects(connection, searchText, kind); }}>
+                <button type="button" key={kind} className={objectFilter === kind ? 'filter-chip active' : 'filter-chip'} onClick={() => changeFilter(kind)}>
                   {{ all: 'Todos', procedure: 'SP', view: 'Vistas', function: 'Funciones' }[kind]}
                 </button>
               ))}
             </div>
             <div className="object-list">
-              {searching ? <div className="list-message"><span className="spinner dark" /> Buscando objetos…</div> : objects.length === 0 ? (
+              {searchMode === 'definitions' ? (
+                searching ? <div className="list-message"><span className="spinner dark" /> Buscando en definiciones…</div> : definitionMatches.length === 0 ? (
+                  <div className="list-message">Sin coincidencias. Escribe una palabra o expresión del código T-SQL.</div>
+                ) : definitionMatches.map((item) => {
+                  const isActive = activeObject?.schemaName === item.schemaName && activeObject.objectName === item.objectName;
+                  return (
+                    <button type="button" key={`${item.schemaName}.${item.objectName}.${item.firstMatchLine}.${item.firstMatchColumn}`} className={isActive ? 'definition-item active' : 'definition-item'} onClick={() => void selectObject(item, item.firstMatchLine)} title={`Abrir ${item.schemaName}.${item.objectName} en la línea ${item.firstMatchLine}`}>
+                      <span className="definition-head">
+                        <span className={`object-icon ${objectKindTone(item.typeDescription)}`}>{objectKindIcon(item.typeDescription)}</span>
+                        <span className="definition-copy"><strong>{item.objectName}</strong><small>{item.schemaName} · {objectKindLabel(item.typeDescription)}</small></span>
+                        <span className="definition-badge">L{item.firstMatchLine} · {item.matchCount}×</span>
+                      </span>
+                      <code className="definition-snippet">{item.snippet}</code>
+                    </button>
+                  );
+                })
+              ) : searching ? <div className="list-message"><span className="spinner dark" /> Buscando objetos…</div> : objects.length === 0 ? (
                 <div className="list-message">No hay objetos para mostrar. Prueba otra búsqueda.</div>
               ) : objects.map((item) => {
                 const isActive = activeObject?.schemaName === item.schemaName && activeObject.objectName === item.objectName;

@@ -4,6 +4,7 @@ import type {
   DependencyGraphResult,
   ObjectKind,
   SqlConnection,
+  SqlDefinitionMatch,
   SqlObjectDefinition,
   SqlObjectSummary,
 } from './types';
@@ -296,6 +297,24 @@ export async function searchObjects(
       search,
       objectType,
       take: 150,
+    },
+    signal,
+  });
+  return response.items;
+}
+
+export async function searchDefinitions(
+  connection: SqlConnection,
+  query: string,
+  objectType: ObjectKind,
+  signal?: AbortSignal,
+): Promise<SqlDefinitionMatch[]> {
+  const response = await request<{ items: SqlDefinitionMatch[] }>('/sql/definitions', {
+    body: {
+      ...connection,
+      query,
+      objectType,
+      take: 50,
     },
     signal,
   });

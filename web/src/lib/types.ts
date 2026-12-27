@@ -24,6 +24,13 @@ export interface SqlObjectSummary {
   isEncrypted?: boolean;
 }
 
+export interface SqlDefinitionMatch extends SqlObjectSummary {
+  matchCount: number;
+  firstMatchLine: number;
+  firstMatchColumn: number;
+  snippet: string;
+}
+
 export interface SqlObjectDefinition extends SqlObjectSummary {
   definition: string;
   modifyDate?: string | null;

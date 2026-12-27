@@ -13,8 +13,8 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use crate::{
     application::error::AppError,
     http::dto::{
-        ConnectionTestResponse, GetObjectRequest, SearchObjectsRequest, SqlConnectionRequest,
-        SqlObjectDefinition, SqlObjectSummary,
+        ConnectionTestResponse, GetObjectRequest, SearchDefinitionsRequest, SearchObjectsRequest,
+        SqlConnectionRequest, SqlDefinitionMatch, SqlObjectDefinition, SqlObjectSummary,
     },
 };
 
@@ -33,6 +33,8 @@ const DEPENDENCY_METADATA_MESSAGE: &str =
 const SQL_TIMEOUT_MESSAGE: &str = "La operación SQL superó el tiempo de espera.";
 const MAX_SECRET_LENGTH: usize = 256;
 const MAX_SEARCH_LENGTH: usize = 128;
+const MAX_DEFINITION_QUERY_LENGTH: usize = 200;
+const MAX_SNIPPET_CHARS: usize = 220;
 const MAX_IDENTIFIER_LENGTH: usize = 128;
 
 type SqlClient = Client<Compat<TcpStream>>;
@@ -437,6 +439,153 @@ pub async fn search_objects(
             is_encrypted: int_column(row, 4) != 0,
         })
         .collect())
+}
+
+pub async fn search_definitions(
+    request: &SearchDefinitionsRequest,
+    max_take: i32,
+    allowed_hosts: &[String],
+) -> Result<Vec<SqlDefinitionMatch>, AppError> {
+    let take = request.take.unwrap_or(50).clamp(1, max_take);
+    let query = request.query.trim();
+    if query.is_empty() {
+        return Err(AppError::invalid(
+            "INVALID_INPUT",
+            "El texto a buscar en definiciones es obligatorio.",
+        ));
+    }
+    if query.len() > MAX_DEFINITION_QUERY_LENGTH {
+        return Err(AppError::invalid(
+            "INVALID_INPUT",
+            "El texto de búsqueda en definiciones supera la longitud permitida.",
+        ));
+    }
+    let query = query.to_owned();
+    let object_type = normalize_object_type(&request.object_type)?;
+
+    // Static SQL only; CHARINDEX avoids LIKE wildcard escaping and user values stay parameterized.
+    let sql = r#"
+        SELECT TOP (@P1)
+            s.name AS schema_name,
+            o.name AS object_name,
+            o.type AS object_type,
+            o.type_desc AS type_description,
+            CAST(ISNULL(CAST(OBJECTPROPERTYEX(o.object_id, 'IsEncrypted') AS int), 0) AS int) AS is_encrypted,
+            m.definition AS definition
+        FROM sys.objects AS o
+        INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+        INNER JOIN sys.sql_modules AS m ON m.object_id = o.object_id
+        WHERE o.is_ms_shipped = 0
+          AND o.type IN ('P', 'V', 'FN', 'IF', 'TF')
+          AND m.definition IS NOT NULL
+          AND CHARINDEX(@P2, m.definition) > 0
+          AND (@P3 = N'all' OR
+              (@P3 = N'procedure' AND o.type = 'P') OR
+              (@P3 = N'view' AND o.type = 'V') OR
+              (@P3 = N'function' AND o.type IN ('FN', 'IF', 'TF')))
+        ORDER BY s.name, o.name
+    "#;
+
+    let mut attempt = 0;
+    let rows = loop {
+        let (mut client, from_pool, key) =
+            acquire_pooled(&request.connection, allowed_hosts).await?;
+        let result = timeout(Duration::from_secs(20), async {
+            client
+                .query(sql, &[&take, &query, &object_type])
+                .await?
+                .into_first_result()
+                .await
+        })
+        .await;
+        match result {
+            Err(_) => {
+                if from_pool && attempt == 0 {
+                    attempt += 1;
+                    continue;
+                }
+                return Err(sql_timeout("search-definitions"));
+            }
+            Ok(Err(error)) => {
+                if from_pool && attempt == 0 {
+                    attempt += 1;
+                    continue;
+                }
+                return Err(sql_failed(SEARCH_MESSAGE, error));
+            }
+            Ok(Ok(rows)) => {
+                release_pooled(key, client);
+                break rows;
+            }
+        }
+    };
+
+    let mut matches = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let definition = string_column(row, 5);
+        let Some(position) = locate_definition_match(&definition, &query) else {
+            continue;
+        };
+        matches.push(SqlDefinitionMatch {
+            schema_name: string_column(row, 0),
+            object_name: string_column(row, 1),
+            object_type: string_column(row, 2),
+            type_description: string_column(row, 3),
+            is_encrypted: int_column(row, 4) != 0,
+            match_count: position.match_count,
+            first_match_line: position.line,
+            first_match_column: position.column,
+            snippet: position.snippet,
+        });
+    }
+    Ok(matches)
+}
+
+struct DefinitionMatchPosition {
+    match_count: usize,
+    line: usize,
+    column: usize,
+    snippet: String,
+}
+
+fn locate_definition_match(definition: &str, query: &str) -> Option<DefinitionMatchPosition> {
+    if query.is_empty() {
+        return None;
+    }
+    let needle = query.to_lowercase();
+    let mut match_count = 0usize;
+    let mut first: Option<(usize, usize, &str)> = None;
+    for (index, line) in definition.split('\n').enumerate() {
+        let lower = line.to_lowercase();
+        let line_matches = lower.matches(&needle).count();
+        if line_matches == 0 {
+            continue;
+        }
+        if first.is_none() {
+            let byte_index = lower.find(&needle).unwrap_or(0);
+            let column = lower[..byte_index].chars().count() + 1;
+            first = Some((index + 1, column, line));
+        }
+        match_count += line_matches;
+    }
+    let (line, column, matched_line) = first?;
+    Some(DefinitionMatchPosition {
+        match_count,
+        line,
+        column,
+        snippet: build_snippet(matched_line),
+    })
+}
+
+fn build_snippet(line: &str) -> String {
+    let trimmed = line.trim();
+    let stripped = trimmed.strip_suffix('\r').unwrap_or(trimmed);
+    if stripped.chars().count() <= MAX_SNIPPET_CHARS {
+        return stripped.to_string();
+    }
+    let mut snippet: String = stripped.chars().take(MAX_SNIPPET_CHARS - 1).collect();
+    snippet.push('…');
+    snippet
 }
 
 pub async fn get_object(
@@ -846,8 +995,9 @@ WHERE rn = 1
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectionSettings, PoolKey, build_resolve_objects_query, normalize_object_type,
-        require_identifier, unavailable_definition_error, validate_allowed_target,
+        ConnectionSettings, PoolKey, build_resolve_objects_query, locate_definition_match,
+        normalize_object_type, require_identifier, unavailable_definition_error,
+        validate_allowed_target,
     };
     use crate::http::dto::SqlConnectionRequest;
 
@@ -972,6 +1122,30 @@ mod tests {
                 .code(),
             "INVALID_INPUT"
         );
+    }
+
+    #[test]
+    fn locates_case_insensitive_definition_matches_with_position_and_snippet() {
+        let definition = "CREATE PROCEDURE dbo.sp_Test AS\r\nBEGIN\r\n    SELECT * FROM openjson(@json);\r\n    SELECT * FROM OPENJSON(@other);\r\nEND";
+        let position = locate_definition_match(definition, "OPENJSON").expect("match");
+        assert_eq!(position.match_count, 2);
+        assert_eq!(position.line, 3);
+        assert_eq!(position.column, 19);
+        assert_eq!(position.snippet, "SELECT * FROM openjson(@json);");
+    }
+
+    #[test]
+    fn returns_none_when_definition_does_not_contain_query() {
+        assert!(locate_definition_match("SELECT 1;", "OPENJSON").is_none());
+        assert!(locate_definition_match("SELECT 1;", "").is_none());
+    }
+
+    #[test]
+    fn truncates_long_snippets_to_bounded_length() {
+        let long_line = format!("SELECT {} FROM dbo.Orders;", "x".repeat(400));
+        let position = locate_definition_match(&long_line, "FROM").expect("match");
+        assert_eq!(position.snippet.chars().count(), 220);
+        assert!(position.snippet.ends_with('…'));
     }
 
     #[test]

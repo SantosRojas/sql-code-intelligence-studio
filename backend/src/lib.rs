@@ -35,6 +35,7 @@ pub fn build_router(state: AppState) -> Result<Router> {
         .route("/sql/allowed-hosts", get(handlers::allowed_hosts))
         .route("/sql/test", post(handlers::test_connection))
         .route("/sql/objects", post(handlers::search_objects))
+        .route("/sql/definitions", post(handlers::search_definitions))
         .route("/sql/object", post(handlers::get_object))
         .route(
             "/sql/dependency-graph",
