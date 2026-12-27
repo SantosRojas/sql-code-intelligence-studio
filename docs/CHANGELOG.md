@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Lanzador local para Windows
+
+- Añadidos `sql-studio.cmd` y `scripts/sql-studio.ps1` para iniciar, detener, reiniciar, ver estado y seguir logs en Windows con Docker local, Podman local, Podman en WSL o Docker en WSL.
+- El lanzador crea `.env` desde `.env.example`, genera `APP_ACCESS_TOKEN` si falta y solo administra `web`, `api` y `parser`; nunca inicia ni detiene contenedores SQL Server externos.
+
 ### Seguridad y robustez de la API
 
 - Errores tipados (`AppError`) con códigos estables (`INVALID_INPUT`, `HOST_NOT_ALLOWED`, `OBJECT_NOT_FOUND`, `RATE_LIMITED`, `PARSER_UNAVAILABLE`, `DEPENDENCY_EXPLORATION_TIMEOUT`, etc.) y validación de DTOs antes de abrir conexiones TDS.

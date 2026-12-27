@@ -131,6 +131,22 @@ Rust API (Axum)
 
 Las conexiones a versiones antiguas requieren validar sus actualizaciones TLS. No se ofrece un modo que rebaje la conexión a SSL ni TLS obsoleto.
 
+## Inicio local en Windows (Docker, Podman o WSL)
+
+Desde la raíz del repositorio, cualquier usuario puede usar el lanzador `sql-studio.cmd` (PowerShell 5.1 o superior). Detecta automáticamente Docker local, Podman en WSL, Docker en WSL o Podman local; crea `.env` desde `.env.example` si falta, genera un `APP_ACCESS_TOKEN` aleatorio y administra únicamente `web`, `api` y `parser`. No inicia ni detiene contenedores SQL Server externos.
+
+```powershell
+.\sql-studio.cmd                  # inicia (construye si hace falta) y espera /health/ready
+.\sql-studio.cmd start -NoBuild   # inicia sin reconstruir imágenes
+.\sql-studio.cmd status           # muestra contenedores y comprueba /health/ready
+.\sql-studio.cmd logs             # sigue los logs de web, api y parser
+.\sql-studio.cmd stop             # detiene solo web, api y parser
+.\sql-studio.cmd restart
+.\sql-studio.cmd start -Runtime wsl-podman   # fuerza un runtime concreto
+```
+
+Opciones de `start`/`restart`: `-NoBuild`, `-NoWait`, `-Runtime auto|docker|podman|wsl-podman|wsl-docker` y `-Distro <nombre>`. Revisa `SQL_ALLOWED_HOSTS` en `.env` antes de conectar a tu SQL Server real. El servicio queda disponible en `http://localhost:<APP_PORT>` (`8088` por defecto) y el script muestra el token de acceso al iniciar.
+
 ## Inicio local con Docker
 
 ```bash
