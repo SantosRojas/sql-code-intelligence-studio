@@ -12,6 +12,7 @@ const DURATION_BUCKETS: &[f64] = &[
 ];
 
 const GRAPH_NODE_BUCKETS: &[u64] = &[1, 5, 10, 25, 50, 100, 150];
+const GRAPH_NODE_BOUNDS: &[f64] = &[1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 150.0];
 
 #[derive(Default)]
 struct HistogramState {
@@ -104,9 +105,8 @@ impl Metrics {
             self.dependency_graph_truncated_total
                 .fetch_add(1, Ordering::Relaxed);
         }
-        let bounds: Vec<f64> = GRAPH_NODE_BUCKETS.iter().map(|&b| b as f64).collect();
         if let Ok(mut hist) = self.dependency_graph_nodes.write() {
-            hist.observe(node_count as f64, &bounds);
+            hist.observe(node_count as f64, GRAPH_NODE_BOUNDS);
         }
     }
 

@@ -71,7 +71,8 @@ pub fn build_router(state: AppState) -> Result<Router> {
         .nest("/api", protected_api)
         .with_state(state.clone())
         .layer(cors)
-        .layer(RequestBodyLimitLayer::new(2 * 1024 * 1024))
+        // 1M SQL characters can expand up to ~4 MB in UTF-8 plus JSON escaping overhead.
+        .layer(RequestBodyLimitLayer::new(6 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             request_timeout,

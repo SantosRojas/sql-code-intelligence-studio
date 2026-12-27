@@ -1,3 +1,4 @@
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -7,7 +8,8 @@ pub struct SqlConnectionRequest {
     pub port: u16,
     pub database: String,
     pub username: String,
-    pub password: String,
+    /// Kept as a secret from deserialization so it is zeroized on drop and never logged.
+    pub password: SecretString,
     #[serde(default)]
     pub trust_server_certificate: bool,
 }

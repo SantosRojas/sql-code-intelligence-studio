@@ -38,7 +38,7 @@ struct ConnectionSettings<'a> {
     port: u16,
     database: &'a str,
     username: &'a str,
-    password: SecretString,
+    password: &'a SecretString,
     trust_server_certificate: bool,
 }
 
@@ -47,6 +47,11 @@ impl<'a> TryFrom<&'a SqlConnectionRequest> for ConnectionSettings<'a> {
 
     fn try_from(value: &'a SqlConnectionRequest) -> Result<Self, AppError> {
         let host = value.host.trim();
+        // Accept bracketed IPv6 literals such as "[::1]" without double-bracketing them later.
+        let host = host
+            .strip_prefix('[')
+            .and_then(|inner| inner.strip_suffix(']'))
+            .unwrap_or(host);
         let database = value.database.trim();
         let username = value.username.trim();
         if host.is_empty() {
@@ -73,13 +78,13 @@ impl<'a> TryFrom<&'a SqlConnectionRequest> for ConnectionSettings<'a> {
                 "Indica un host o IP, sin URL ni nombre de instancia. Usa el campo Puerto para el puerto TCP.",
             ));
         }
-        if value.password.is_empty() {
+        if value.password.expose_secret().is_empty() {
             return Err(AppError::invalid(
                 "INVALID_INPUT",
                 "La contraseña es obligatoria.",
             ));
         }
-        if value.password.len() > MAX_SECRET_LENGTH {
+        if value.password.expose_secret().len() > MAX_SECRET_LENGTH {
             return Err(AppError::invalid(
                 "INVALID_INPUT",
                 "La contraseña supera la longitud permitida.",
@@ -103,7 +108,7 @@ impl<'a> TryFrom<&'a SqlConnectionRequest> for ConnectionSettings<'a> {
             port: value.port,
             database,
             username,
-            password: SecretString::from(value.password.clone()),
+            password: &value.password,
             trust_server_certificate: value.trust_server_certificate,
         })
     }
@@ -333,6 +338,7 @@ pub async fn get_object(
         INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id
         LEFT JOIN sys.sql_modules AS m ON m.object_id = o.object_id
         WHERE s.name = @P1 AND o.name = @P2
+          AND o.is_ms_shipped = 0
           AND o.type IN ('P', 'V', 'FN', 'IF', 'TF')
     "#;
 
@@ -596,6 +602,16 @@ mod tests {
         let denied = validate_allowed_target("169.254.169.254", 1433, &allowed).unwrap_err();
         assert_eq!(denied.code(), "HOST_NOT_ALLOWED");
         assert!(validate_allowed_target("sql01.internal.evil", 1433, &allowed).is_err());
+    }
+
+    #[test]
+    fn accepts_bracketed_ipv6_hosts_without_double_bracketing() {
+        let mut request = connection("secret");
+        request.host = "[::1]".into();
+        let settings = ConnectionSettings::try_from(&request).expect("valid settings");
+        assert_eq!(settings.host, "::1");
+        let allowed = vec!["[::1]:1433".to_string()];
+        assert!(validate_allowed_target(settings.host, settings.port, &allowed).is_ok());
     }
 
     #[test]

@@ -664,8 +664,11 @@ export default function App() {
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = `${activeObject.schemaName}.${activeObject.objectName}.sql`;
+    document.body.appendChild(anchor);
     anchor.click();
-    URL.revokeObjectURL(url);
+    anchor.remove();
+    // Defer revocation so browsers that start the download asynchronously keep the blob alive.
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   const groupedDependencies = useMemo(() => {

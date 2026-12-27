@@ -104,28 +104,43 @@ public sealed class ObservabilityAndHardeningTests
     [Theory]
     [InlineData(null, 25)]
     [InlineData("", 25)]
-    [InlineData("abc", 25)]
-    [InlineData("0", 25)]
-    [InlineData("-5", 25)]
     [InlineData("10", 10)]
-    [InlineData("999", 300)]
-    public void ParserOptionsResolvesAndClampsAnalyzeTimeout(string? rawSeconds, int expectedSeconds)
+    [InlineData("1", 1)]
+    [InlineData("300", 300)]
+    public void ParserOptionsResolvesAnalyzeTimeout(string? rawSeconds, int expectedSeconds)
     {
         Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), ParserOptions.ResolveAnalyzeTimeout(rawSeconds));
     }
 
     [Theory]
+    [InlineData("abc")]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("301")]
+    public void ParserOptionsRejectsInvalidAnalyzeTimeout(string rawSeconds)
+    {
+        Assert.Throws<InvalidOperationException>(() => ParserOptions.ResolveAnalyzeTimeout(rawSeconds));
+    }
+
+    [Theory]
     [InlineData(null, 2)]
     [InlineData("", 2)]
-    [InlineData("abc", 2)]
-    [InlineData("0", 2)]
-    [InlineData("-1", 2)]
     [InlineData("1", 1)]
     [InlineData("4", 4)]
-    [InlineData("99", 16)]
-    public void ParserOptionsResolvesAndClampsMaxConcurrentAnalyses(string? rawCount, int expectedCount)
+    [InlineData("16", 16)]
+    public void ParserOptionsResolvesMaxConcurrentAnalyses(string? rawCount, int expectedCount)
     {
         Assert.Equal(expectedCount, ParserOptions.ResolveMaxConcurrentAnalyses(rawCount));
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("17")]
+    public void ParserOptionsRejectsInvalidMaxConcurrentAnalyses(string rawCount)
+    {
+        Assert.Throws<InvalidOperationException>(() => ParserOptions.ResolveMaxConcurrentAnalyses(rawCount));
     }
 
     [Fact]

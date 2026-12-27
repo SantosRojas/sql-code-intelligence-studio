@@ -36,8 +36,17 @@ impl RateLimiter {
             map.retain(|_, bucket| {
                 now.duration_since(bucket.last_refill).as_secs_f64() < stale_cutoff
             });
-            if map.len() >= MAX_TRACKED_KEYS {
-                map.clear();
+            // Evict the least recently active bucket instead of clearing the map,
+            // which would reset well-behaved clients' token budgets too.
+            while map.len() >= MAX_TRACKED_KEYS {
+                let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, bucket)| bucket.last_refill)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                map.remove(&oldest_key);
             }
         }
 
@@ -74,5 +83,22 @@ mod tests {
         assert!(retry_after >= 1);
         // Independent client key still has tokens.
         assert!(limiter.check("10.0.0.2").is_ok());
+    }
+
+    #[test]
+    fn evicts_oldest_bucket_at_capacity_without_resetting_recent_clients() {
+        let limiter = RateLimiter::new(60, 2);
+        for index in 0..(super::MAX_TRACKED_KEYS - 2) {
+            assert!(limiter.check(&format!("filler-{index}")).is_ok());
+        }
+        // Exhaust a recent client's burst right before hitting the capacity ceiling.
+        assert!(limiter.check("recent-client").is_ok());
+        assert!(limiter.check("recent-client").is_ok());
+        assert!(limiter.check("recent-client").is_err());
+        assert!(limiter.check("last-filler").is_ok());
+
+        // Inserting one more key must evict the oldest bucket, not clear the whole map.
+        assert!(limiter.check("new-client").is_ok());
+        assert!(limiter.check("recent-client").is_err());
     }
 }

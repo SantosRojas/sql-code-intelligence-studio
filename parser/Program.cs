@@ -9,7 +9,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.WebHost.ConfigureKestrel(static options =>
 {
-    options.Limits.MaxRequestBodySize = 2 * 1024 * 1024;
+    // Matches the API limit: 1M SQL characters can exceed 2 MB once UTF-8 and JSON escaping apply.
+    options.Limits.MaxRequestBodySize = 6 * 1024 * 1024;
 });
 
 builder.Logging.ClearProviders();

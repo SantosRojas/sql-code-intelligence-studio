@@ -26,14 +26,14 @@ internal sealed record ParserOptions(TimeSpan AnalyzeTimeout)
         if (string.IsNullOrWhiteSpace(rawSeconds))
             return TimeSpan.FromSeconds(DefaultAnalyzeTimeoutSeconds);
 
-        if (int.TryParse(rawSeconds.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) &&
-            seconds > 0)
-        {
-            var clamped = Math.Clamp(seconds, MinAnalyzeTimeoutSeconds, MaxAnalyzeTimeoutSeconds);
-            return TimeSpan.FromSeconds(clamped);
-        }
+        if (!int.TryParse(rawSeconds.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds))
+            throw new InvalidOperationException($"PARSER_ANALYZE_TIMEOUT_SECONDS '{rawSeconds}' is not an integer.");
 
-        return TimeSpan.FromSeconds(DefaultAnalyzeTimeoutSeconds);
+        if (seconds < MinAnalyzeTimeoutSeconds || seconds > MaxAnalyzeTimeoutSeconds)
+            throw new InvalidOperationException(
+                $"PARSER_ANALYZE_TIMEOUT_SECONDS must be between {MinAnalyzeTimeoutSeconds} and {MaxAnalyzeTimeoutSeconds}.");
+
+        return TimeSpan.FromSeconds(seconds);
     }
 
     public static int ResolveMaxConcurrentAnalyses(string? rawCount)
@@ -41,13 +41,14 @@ internal sealed record ParserOptions(TimeSpan AnalyzeTimeout)
         if (string.IsNullOrWhiteSpace(rawCount))
             return DefaultMaxConcurrentAnalyses;
 
-        if (int.TryParse(rawCount.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) &&
-            count > 0)
-        {
-            return Math.Clamp(count, MinMaxConcurrentAnalyses, MaxMaxConcurrentAnalyses);
-        }
+        if (!int.TryParse(rawCount.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
+            throw new InvalidOperationException($"PARSER_MAX_CONCURRENT_ANALYSES '{rawCount}' is not an integer.");
 
-        return DefaultMaxConcurrentAnalyses;
+        if (count < MinMaxConcurrentAnalyses || count > MaxMaxConcurrentAnalyses)
+            throw new InvalidOperationException(
+                $"PARSER_MAX_CONCURRENT_ANALYSES must be between {MinMaxConcurrentAnalyses} and {MaxMaxConcurrentAnalyses}.");
+
+        return count;
     }
 }
 
