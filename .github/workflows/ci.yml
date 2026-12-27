@@ -29,12 +29,36 @@ jobs:
       - name: Clippy lint
         working-directory: backend
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Unit and integration tests
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Unit and integration tests with coverage floors
         working-directory: backend
-        run: cargo test --locked --all-targets
+        run: cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info --fail-under-lines 55 --fail-under-functions 65
+      - name: Upload backend coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/lcov.info
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Build release
         working-directory: backend
         run: cargo build --locked --release
+
+  supply-chain:
+    name: Rust dependency policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Check advisories, licenses, bans and sources
+        working-directory: backend
+        run: cargo deny --locked check
 
   parser:
     name: .NET T-SQL parser
@@ -54,7 +78,7 @@ jobs:
       - name: Parser and analysis tests with coverage
         run: dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release --collect:"XPlat Code Coverage"
       - name: Enforce parser coverage floors
-        run: python3 parser.tests/check_coverage.py parser.tests/TestResults --min-line 75 --min-branch 70
+        run: python3 parser.tests/check_coverage.py parser.tests/TestResults --min-line 78 --min-branch 74
       - name: Upload parser coverage artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -63,7 +87,17 @@ jobs:
           path: parser.tests/TestResults
           retention-days: 7
       - name: Check vulnerable NuGet packages
-        run: dotnet list parser/SqlAnalyzer.csproj package --vulnerable --include-transitive
+        shell: bash
+        run: |
+          set -euo pipefail
+          for project in parser/SqlAnalyzer.csproj parser.tests/SqlAnalyzer.Tests.csproj; do
+            output="$(dotnet list "$project" package --vulnerable --include-transitive)"
+            echo "$output"
+            if grep -q "has the following vulnerable packages" <<<"$output"; then
+              echo "::error::Vulnerable NuGet packages detected in $project"
+              exit 1
+            fi
+          done
 
   containers:
     name: Container images and compose config
@@ -77,6 +111,42 @@ jobs:
         run: docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet
       - name: Build all service images
         run: docker compose -f docker-compose.yml -f docker-compose.local.yml build --parallel
+
+  container-scan:
+    name: SBOM and vulnerability scan (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, parser, web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build service image
+        run: docker build -t "sql-studio-${{ matrix.service }}:${{ github.sha }}" "./${{ matrix.service }}"
+      - name: Generate CycloneDX SBOM
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: sql-studio-${{ matrix.service }}:${{ github.sha }}
+          format: cyclonedx
+          output: sbom-${{ matrix.service }}.cdx.json
+      - name: Scan image for HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: sql-studio-${{ matrix.service }}:${{ github.sha }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Upload SBOM artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.service }}
+          path: sbom-${{ matrix.service }}.cdx.json
+          retention-days: 7
+          if-no-files-found: ignore
 
   frontend:
     name: React frontend
