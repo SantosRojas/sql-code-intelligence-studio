@@ -43,6 +43,15 @@
 - Nuevo flujo «Analizar archivo .sql local»: abre un `.sql` o permite pegar T-SQL, lo envía solo a `/api/analyze` y lo identifica como fuente local (no recuperada de SQL Server ni apta para exploración recursiva contra la base).
 - ADR `0008`, ficha `T-14` y documentación de API/compatibilidad actualizadas.
 
+### Búsqueda, calidad, impacto, comparación y exportación
+
+- Reglas estáticas de calidad T-SQL en el parser (`SQL001`–`SQL005`: `SELECT *`, `NOLOCK`/`READUNCOMMITTED`, `UPDATE`/`DELETE` sin `WHERE`, cursores y `RAISERROR`) expuestas en `qualityFindings` de `/api/analyze` y en la nueva pestaña «Calidad» con salto a la línea.
+- `POST /api/sql/definitions` busca texto en `sys.sql_modules` con `matchCount`, primera línea/columna y fragmento; el explorador lateral alterna entre búsqueda por nombre y búsqueda en definiciones.
+- `POST /api/sql/impact` calcula el impacto inverso recursivo desde `sys.sql_expression_dependencies` con límites duros de profundidad/nodos, timeout de 90 s y notas de cobertura parcial; el grafo se muestra en la vista «Impacto inverso».
+- Pestaña «Comparar»: analiza una versión propuesta (pegada o cargada desde `.sql`) y muestra diferencias línea a línea, deltas de dependencias y de hallazgos de calidad.
+- Exportación de diagramas de flujo, dependencias e impacto a Mermaid y Graphviz DOT desde la interfaz (copiar o descargar `.mmd`/`.dot`).
+- Documentación de API, README y changelog actualizados.
+
 ### Frontend
 
 - Cliente API resiliente con `ApiError` tipado, `AbortController`, timeout configurable, limpieza de sesión ante `401` y cancelación de exploraciones/análisis.

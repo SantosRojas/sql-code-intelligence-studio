@@ -43,6 +43,11 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Contenedores endurecidos (`read_only`, `no-new-privileges`, límites, imágenes fijadas por digest, Nginx con CSP sin `'unsafe-eval'` y `/metrics` bloqueado).
 - Optimización de recursos: healthchecks cada 30 s con comprobación loopback liviana en el parser, Workstation GC y límite de análisis concurrentes (`PARSER_MAX_CONCURRENT_ANALYSES`), hilos Tokio configurables (`API_WORKER_THREADS`), `MALLOC_ARENA_MAX=2`, perfil release con LTO y Nginx de un solo worker (ADR 0007).
 - Objetos cifrados (`WITH ENCRYPTION`) detectados con `OBJECTPROPERTYEX(..., 'IsEncrypted')`: indicador en el explorador, códigos `OBJECT_ENCRYPTED`/`VIEW_DEFINITION_DENIED`/`DEFINITION_UNAVAILABLE`, dependencias parciales con estado `encrypted` y `isPartial`, y análisis local de archivos `.sql` o T-SQL pegado sin consultar SQL Server (ADR 0008).
+- Reglas estáticas de calidad T-SQL (`SQL001`–`SQL005`) expuestas en `qualityFindings` de `/api/analyze` y en la pestaña «Calidad» con salto a la línea afectada.
+- Búsqueda dentro de las definiciones SQL (`POST /api/sql/definitions`) desde el explorador lateral, con número de coincidencias, línea/columna y fragmento.
+- Análisis de impacto inverso (`POST /api/sql/impact`) con grafo de objetos que referencian al objetivo, límites duros y notas de cobertura parcial.
+- Comparador de versiones en la pestaña «Comparar»: diferencias línea a línea, deltas de dependencias y de hallazgos de calidad.
+- Exportación de diagramas de flujo, dependencias e impacto a Mermaid y Graphviz DOT (copiar o descargar `.mmd`/`.dot`).
 - Decisiones registradas en `docs/adr/`; plan y fichas de mejora en `odd/tasks/`.
 
 ## Funcionalidades
@@ -50,6 +55,7 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Conexión manual a SQL Server mediante host, puerto TCP, base de datos y autenticación SQL; el campo de servidor se presenta como desplegable con los hosts permitidos por `SQL_ALLOWED_HOSTS` (con opción manual de respaldo si la lista no está disponible).
 - Prueba de conexión y detección de versión del servidor.
 - Búsqueda de procedimientos T-SQL, vistas y funciones T-SQL por esquema o nombre.
+- Búsqueda de texto dentro de las definiciones recuperables con `sys.sql_modules`, con línea y fragmento de la primera coincidencia.
 - Recuperación de definiciones desde `sys.objects`, `sys.schemas` y `sys.sql_modules`.
 - Detección de objetos cifrados con `WITH ENCRYPTION`: indicador «Cifrado» en el explorador, mensaje explicativo con código `OBJECT_ENCRYPTED`, distinción de falta de permiso `VIEW DEFINITION` y guía para recuperar el código fuente desde control de versiones, SSDT o un DACPAC.
 - Análisis local de un archivo `.sql` o T-SQL pegado mediante `/api/analyze`, identificado como fuente local y no como definición recuperada de SQL Server.
@@ -61,6 +67,10 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Extracción estática de referencias a tablas/vistas, funciones de tabla, funciones escalares cualificadas por esquema y llamadas identificables a procedimientos.
 - Exploración recursiva en la base actual; las tablas se representan como hojas y las dependencias externas no se recorren. Los objetos cifrados se muestran como hojas opacas y marcan el grafo como parcial; un objeto raíz cifrado genera un grafo parcial de un nivel con `sys.sql_expression_dependencies`.
 - Linaje sintáctico entre orígenes y destinos identificables en DML, `SELECT INTO` y definiciones de vistas; el resultado indica cuándo no compone el efecto de procedimientos llamados.
+- Análisis de impacto inverso recursivo desde metadatos (`sys.sql_expression_dependencies`) con límites de profundidad y nodos.
+- Reglas de calidad T-SQL (`SELECT *`, `NOLOCK`/`READUNCOMMITTED`, `UPDATE`/`DELETE` sin `WHERE`, cursores y `RAISERROR`) con panel dedicado.
+- Comparación del código activo contra una versión propuesta con diferencias de líneas, dependencias y hallazgos de calidad.
+- Exportación de diagramas a Mermaid y Graphviz DOT.
 - Panel de diagnósticos con saltos a líneas del código.
 - Descarga y copia segura de la definición SQL.
 - Token de acceso de aplicación, credenciales SQL no persistidas y red interna para el parser.
@@ -208,8 +218,10 @@ Todas las rutas `/api/*` requieren `Authorization: Bearer <APP_ACCESS_TOKEN>`.
 | POST | `/api/sql/test` | Verifica conexión SQL Server. |
 | POST | `/api/sql/objects` | Busca procedimientos, vistas y funciones. |
 | POST | `/api/sql/object` | Recupera la definición. |
-| POST | `/api/analyze` | Analiza T-SQL y devuelve flujo de control, dependencias, linaje y diagnósticos. |
+| POST | `/api/sql/definitions` | Busca texto dentro de definiciones de procedimientos, vistas y funciones. |
+| POST | `/api/analyze` | Analiza T-SQL y devuelve flujo de control, dependencias, linaje, diagnósticos y hallazgos de calidad. |
 | POST | `/api/sql/dependency-graph` | Recorre recursivamente las dependencias del objeto raíz con límites configurables. |
+| POST | `/api/sql/impact` | Calcula el impacto inverso: objetos que referencian al objetivo de forma directa o transitiva. |
 
 Consulta el contrato detallado y los códigos de error en `docs/API.md`. Para probar el analizador con un ejemplo que combina CTE, tabla origen/destino, función escalar y llamada a otro procedimiento, revisa `tests/v03-dependencies-lineage.sql` (fixture de análisis; no lo ejecutes sin adaptar los objetos).
 
@@ -222,7 +234,7 @@ El linaje se infiere del AST y no representa filas movidas ni operaciones ejecut
 ```bash
 # Parser y pruebas de control de flujo / linaje / cobertura
 dotnet test parser.tests/SqlAnalyzer.Tests.csproj --configuration Release --collect:"XPlat Code Coverage"
-python3 parser.tests/check_coverage.py parser.tests/TestResults --min-line 75 --min-branch 70
+python3 parser.tests/check_coverage.py parser.tests/TestResults --min-line 78 --min-branch 74
 
 # API Rust
 cd backend && cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && cargo build --release
