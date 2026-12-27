@@ -85,8 +85,10 @@ impl AppConfig {
             "MAX_CONCURRENT_REQUESTS must be between 1 and 1024"
         );
         ensure!(
-            (5..=300).contains(&request_timeout_seconds),
-            "REQUEST_TIMEOUT_SECONDS must be between 5 and 300"
+            (crate::application::dependency_explorer::EXPLORATION_TIMEOUT_SECONDS + 1..=300)
+                .contains(&request_timeout_seconds),
+            "REQUEST_TIMEOUT_SECONDS must be greater than the {}s dependency exploration limit and at most 300",
+            crate::application::dependency_explorer::EXPLORATION_TIMEOUT_SECONDS
         );
 
         Ok(Self {

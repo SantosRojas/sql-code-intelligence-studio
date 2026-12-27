@@ -14,6 +14,9 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    environment:
+      # Set to the reverse-proxy IP/CIDR (Traefik/Dokploy) so client IPs are preserved.
+      REAL_IP_FROM: ${REAL_IP_FROM:-127.0.0.1}
     expose:
       - "8080"
     networks:

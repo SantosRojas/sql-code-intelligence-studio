@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ANALYZE_TIMEOUT_MS,
   ApiError,
   DEFAULT_REQUEST_TIMEOUT_MS,
   DEPENDENCY_GRAPH_TIMEOUT_MS,
@@ -246,6 +247,7 @@ describe('api client', () => {
   it('uses a 105s timeout for exploreDependencyGraph so it does not cut before the 90s backend limit', async () => {
     vi.useFakeTimers();
     expect(DEFAULT_REQUEST_TIMEOUT_MS).toBe(30_000);
+    expect(ANALYZE_TIMEOUT_MS).toBe(60_000);
     expect(DEPENDENCY_GRAPH_TIMEOUT_MS).toBe(105_000);
 
     let aborted = false;

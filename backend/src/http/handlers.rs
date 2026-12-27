@@ -215,7 +215,7 @@ pub async fn explore_dependencies(
 ) -> Response {
     let ctx_ref = ctx.as_ref().map(|Extension(c)| c);
     match tokio::time::timeout(
-        std::time::Duration::from_secs(90),
+        std::time::Duration::from_secs(dependency_explorer::EXPLORATION_TIMEOUT_SECONDS),
         dependency_explorer::explore(
             &request,
             &state.config.sql_allowed_hosts,

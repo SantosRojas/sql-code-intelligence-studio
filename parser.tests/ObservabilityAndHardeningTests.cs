@@ -145,6 +145,65 @@ public sealed class ObservabilityAndHardeningTests
     }
 
     [Fact]
+    public async Task ReleaseSlotWhenCompletedHoldsSlotUntilTimedOutAnalysisActuallyFinishes()
+    {
+        var options = new ParserOptions(TimeSpan.FromSeconds(1)) { MaxConcurrentAnalyses = 1 };
+        using var limiter = new AnalysisConcurrencyLimiter(options);
+        var backgroundTask = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await limiter.WaitAsync(CancellationToken.None);
+
+        AnalysisEndpoints.ReleaseSlotWhenCompleted(limiter, backgroundTask.Task);
+
+        // While the abandoned task is still running the slot must remain occupied.
+        using var waitingCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => limiter.WaitAsync(waitingCts.Token));
+
+        backgroundTask.SetResult();
+        await limiter.WaitAsync(CancellationToken.None);
+        limiter.Release();
+    }
+
+    [Fact]
+    public async Task ReleaseSlotWhenCompletedReleasesFaultedTasksAndObservesTheirException()
+    {
+        var options = new ParserOptions(TimeSpan.FromSeconds(1)) { MaxConcurrentAnalyses = 1 };
+        using var limiter = new AnalysisConcurrencyLimiter(options);
+        var faulted = Task.FromException(new InvalidOperationException("boom"));
+        await limiter.WaitAsync(CancellationToken.None);
+
+        AnalysisEndpoints.ReleaseSlotWhenCompleted(limiter, faulted);
+
+        await limiter.WaitAsync(CancellationToken.None);
+        limiter.Release();
+        Assert.True(faulted.IsFaulted);
+    }
+
+    [Fact]
+    public async Task AnalysisEndpointReturnsStructuredErrorContract()
+    {
+        var service = new AnalysisService();
+        var metrics = new ParserMetrics();
+        var options = new ParserOptions(TimeSpan.FromSeconds(1));
+        using var limiter = new AnalysisConcurrencyLimiter(options);
+        var result = await AnalysisEndpoints.Analyze(
+            new AnalyzeRequest("   ", 150),
+            service,
+            metrics,
+            options,
+            limiter,
+            new DefaultHttpContext(),
+            NullLogger<AnalysisService>.Instance,
+            CancellationToken.None);
+
+        var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+        Assert.Equal(StatusCodes.Status400BadRequest, statusResult.StatusCode);
+        var valueResult = Assert.IsAssignableFrom<IValueHttpResult>(result);
+        var json = System.Text.Json.JsonSerializer.Serialize(valueResult.Value);
+        Assert.Contains("\"code\":\"EMPTY_SQL\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"message\":", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AnalysisEndpointsReturnsGatewayTimeoutWhenConcurrencyQueueExceedsDeadline()
     {
         var service = new AnalysisService();

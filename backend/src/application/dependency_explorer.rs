@@ -15,6 +15,9 @@ use crate::{
     observability::RequestContext,
 };
 
+/// Hard wall-clock limit for one recursive exploration request.
+pub const EXPLORATION_TIMEOUT_SECONDS: u64 = 90;
+
 const DEFAULT_MAX_DEPTH: usize = 3;
 const HARD_MAX_DEPTH: usize = 6;
 const DEFAULT_MAX_NODES: usize = 60;

@@ -170,7 +170,8 @@ Consulta `docs/DOKPLOY.md`, `docs/SECURITY.md`, `docs/DEPLOYMENT-CHECKLIST.md` y
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | No | `120` | Tasa base del rate limiter por IP en la API. |
 | `RATE_LIMIT_BURST` | No | `30` | Ráfaga permitida por IP en la API. |
 | `MAX_CONCURRENT_REQUESTS` | No | `64` | Límite de solicitudes concurrentes en la API. |
-| `REQUEST_TIMEOUT_SECONDS` | No | `110` | Timeout de solicitud en la API. |
+| `REQUEST_TIMEOUT_SECONDS` | No | `110` | Timeout de solicitud en la API (91–300; debe superar el límite de 90 s de la exploración de dependencias). |
+| `REAL_IP_FROM` | No | `127.0.0.1` | IP/CIDR del proxy inverso confiable (Traefik/Dokploy) para recuperar la IP real del cliente en Nginx. |
 | `TRUST_PROXY_HEADERS` | No | `true` | Usa IP reenviada por proxy; poner `false` si la API se expone sin proxy. |
 | `API_WORKER_THREADS` | No | `2` | Hilos worker de Tokio en la API (1–16). |
 | `APP_PORT` | No | `8088` | Puerto host en el Compose local. |

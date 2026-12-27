@@ -11,6 +11,7 @@ import type {
 const TOKEN_KEY = 'sql-intelligence.access-token';
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+export const ANALYZE_TIMEOUT_MS = 60_000;
 export const DEPENDENCY_GRAPH_TIMEOUT_MS = 105_000;
 
 export interface ApiErrorOptions {
@@ -320,6 +321,7 @@ export function analyzeSql(
 ): Promise<AnalyzeResult> {
   return request('/analyze', {
     body: { sql, compatibilityLevel },
+    timeoutMs: ANALYZE_TIMEOUT_MS,
     signal,
   });
 }

@@ -101,9 +101,11 @@ export default function App() {
   const analysisRequestRef = useRef(0);
   const dependencyRequestRef = useRef(0);
   const searchRequestRef = useRef(0);
+  const connectRequestRef = useRef(0);
   const analysisAbortRef = useRef<AbortController | null>(null);
   const dependencyAbortRef = useRef<AbortController | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const connectAbortRef = useRef<AbortController | null>(null);
   const fullscreenButtonRef = useRef<HTMLButtonElement | null>(null);
   const hostSelectorRef = useRef<HTMLButtonElement | null>(null);
   const wasFullscreenRef = useRef(false);
@@ -144,11 +146,18 @@ export default function App() {
     searchAbortRef.current = null;
   }, []);
 
+  const abortConnectRequest = useCallback(() => {
+    connectRequestRef.current += 1;
+    connectAbortRef.current?.abort();
+    connectAbortRef.current = null;
+  }, []);
+
   const abortAllRequests = useCallback(() => {
     abortAnalysisRequest();
     abortDependencyRequest();
     abortSearchRequest();
-  }, [abortAnalysisRequest, abortDependencyRequest, abortSearchRequest]);
+    abortConnectRequest();
+  }, [abortAnalysisRequest, abortDependencyRequest, abortSearchRequest, abortConnectRequest]);
 
   const resetSessionState = useCallback(() => {
     abortAllRequests();
@@ -392,8 +401,8 @@ export default function App() {
     }
     abortAllRequests();
     const connectController = new AbortController();
-    searchAbortRef.current = connectController;
-    const connectRequestId = searchRequestRef.current;
+    connectAbortRef.current = connectController;
+    const connectRequestId = connectRequestRef.current;
     setExploringDependencies(false);
     setLoadingObject(false);
     setAnalyzing(false);
@@ -408,7 +417,7 @@ export default function App() {
     setNotice(null);
     try {
       const result = await testConnection(connectionForm, connectController.signal);
-      if (connectRequestId !== searchRequestRef.current) return;
+      if (connectRequestId !== connectRequestRef.current) return;
       const establishedConnection = { ...connectionForm };
       setConnection(establishedConnection);
       setConnectionInfo(result);
@@ -423,12 +432,13 @@ export default function App() {
       setShowConnection(false);
       await loadObjects(establishedConnection, searchText, objectFilter);
     } catch (error) {
-      if (connectRequestId !== searchRequestRef.current) return;
+      if (connectRequestId !== connectRequestRef.current) return;
       setConnection(null);
       setConnectionInfo(null);
       reportErrorNotice(error, 'No se pudo conectar a SQL Server.');
     } finally {
-      if (connectRequestId === searchRequestRef.current) {
+      if (connectRequestId === connectRequestRef.current) {
+        connectAbortRef.current = null;
         setConnecting(false);
       }
     }

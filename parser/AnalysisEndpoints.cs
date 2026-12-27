@@ -73,42 +73,47 @@ internal static partial class AnalysisEndpoints
         if (string.IsNullOrWhiteSpace(request.Sql))
         {
             metrics.RecordError("empty_sql");
-            return Results.BadRequest(new { error = "El código SQL está vacío." });
+            return ErrorResponse(StatusCodes.Status400BadRequest, "EMPTY_SQL", "El código SQL está vacío.");
         }
 
         if (request.Sql.Length > MaxSqlCharacters)
         {
             metrics.RecordError("payload_too_large");
-            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            return ErrorResponse(StatusCodes.Status413PayloadTooLarge, "SQL_TOO_LARGE", "El código SQL supera el tamaño máximo permitido.");
         }
 
         if (!Array.Exists(AnalysisService.SupportedCompatibilityLevels, level => level == request.CompatibilityLevel))
         {
             metrics.RecordError("unsupported_compatibility_level");
-            return Results.BadRequest(new { error = "Nivel de compatibilidad T-SQL no soportado." });
+            return ErrorResponse(StatusCodes.Status400BadRequest, "UNSUPPORTED_COMPATIBILITY_LEVEL", "Nivel de compatibilidad T-SQL no soportado.");
         }
 
         if (requestAborted.IsCancellationRequested)
         {
             metrics.RecordError("client_cancelled");
-            return Results.StatusCode(StatusClientClosedRequest);
+            return ErrorResponse(StatusClientClosedRequest, "CLIENT_CLOSED_REQUEST", "La solicitud fue cancelada por el cliente.");
         }
 
         using var timeoutCts = new CancellationTokenSource(options.AnalyzeTimeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, timeoutCts.Token);
 
-        var acquiredSlot = false;
+        var slotOwnedByCaller = false;
         Task<AnalyzeResponse>? analysisTask = null;
         try
         {
             // Queueing for a slot counts toward the request timeout so bursts stay bounded.
             await concurrencyLimiter.WaitAsync(linkedCts.Token).ConfigureAwait(false);
-            acquiredSlot = true;
+            slotOwnedByCaller = true;
 
             var startedAt = Stopwatch.GetTimestamp();
             analysisTask = Task.Run(
                 () => service.Analyze(request.Sql, request.CompatibilityLevel, linkedCts.Token),
                 linkedCts.Token);
+            // From this point the slot is released only when the analysis task actually
+            // completes, even if this request already timed out. ScriptDom parsing is not
+            // cooperatively cancellable, so releasing earlier would let timed-out analyses
+            // accumulate in the background and bypass the concurrency cap.
+            slotOwnedByCaller = false;
 
             var response = await analysisTask.WaitAsync(linkedCts.Token).ConfigureAwait(false);
             var elapsed = Stopwatch.GetElapsedTime(startedAt);
@@ -117,44 +122,58 @@ internal static partial class AnalysisEndpoints
         }
         catch (OperationCanceledException) when (requestAborted.IsCancellationRequested)
         {
-            ObserveFaultedTask(analysisTask);
             metrics.RecordError("client_cancelled");
-            return Results.StatusCode(StatusClientClosedRequest);
+            return ErrorResponse(StatusClientClosedRequest, "CLIENT_CLOSED_REQUEST", "La solicitud fue cancelada por el cliente.");
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
         {
-            ObserveFaultedTask(analysisTask);
             metrics.RecordError("timeout");
             LogAnalysisTimedOut(logger, sqlLength, request.CompatibilityLevel, options.AnalyzeTimeout.TotalSeconds);
-            return Results.Problem(
-                "El análisis excedió el tiempo máximo permitido.",
-                statusCode: StatusCodes.Status504GatewayTimeout);
+            return ErrorResponse(
+                StatusCodes.Status504GatewayTimeout,
+                "ANALYZE_TIMEOUT",
+                "El análisis excedió el tiempo máximo permitido.");
         }
         catch (Exception exception)
         {
             metrics.RecordError("internal_error");
             LogAnalysisFailed(logger, exception, sqlLength, request.CompatibilityLevel);
-            return Results.Problem(
-                "No fue posible analizar el código SQL.",
-                statusCode: StatusCodes.Status422UnprocessableEntity);
+            return ErrorResponse(
+                StatusCodes.Status422UnprocessableEntity,
+                "ANALYSIS_FAILED",
+                "No fue posible analizar el código SQL.");
         }
         finally
         {
-            if (acquiredSlot)
+            if (slotOwnedByCaller)
                 concurrencyLimiter.Release();
+            else if (analysisTask is not null)
+                ReleaseSlotWhenCompleted(concurrencyLimiter, analysisTask);
         }
     }
 
-    private static void ObserveFaultedTask(Task? task)
+    internal static IResult ErrorResponse(int statusCode, string code, string message) =>
+        Results.Json(new { code, message }, statusCode: statusCode);
+
+    internal static void ReleaseSlotWhenCompleted(AnalysisConcurrencyLimiter limiter, Task task)
     {
-        if (task is not null && !task.IsCompleted)
+        if (task.IsCompleted)
         {
-            _ = task.ContinueWith(
-                static t => _ = t.Exception,
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+            _ = task.Exception;
+            limiter.Release();
+            return;
         }
+
+        _ = task.ContinueWith(
+            static (completed, state) =>
+            {
+                _ = completed.Exception;
+                ((AnalysisConcurrencyLimiter)state!).Release();
+            },
+            limiter,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     [LoggerMessage(
