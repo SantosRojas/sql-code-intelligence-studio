@@ -1,15 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_EDITOR_ZOOM_LEVEL,
   DEFAULT_SPLIT_RATIO,
+  EDITOR_ZOOM_STORAGE_KEY,
+  MAX_EDITOR_ZOOM_LEVEL,
   MAX_SPLIT_RATIO,
+  MIN_EDITOR_ZOOM_LEVEL,
   MIN_SPLIT_RATIO,
   SIDEBAR_STORAGE_KEY,
   SPLIT_RATIO_STORAGE_KEY,
+  clampEditorZoomLevel,
   clampSplitRatio,
+  parseStoredEditorZoomLevel,
   parseStoredSidebarCollapsed,
   parseStoredSplitRatio,
+  persistEditorZoomLevel,
   persistSidebarCollapsed,
   persistSplitRatio,
+  readStoredEditorZoomLevel,
   readStoredSidebarCollapsed,
   readStoredSplitRatio,
   splitRatioFromPointer,
@@ -69,6 +77,36 @@ describe('splitRatioFromPointer', () => {
   });
 });
 
+describe('parseStoredEditorZoomLevel', () => {
+  it.each([
+    ['-5', -5],
+    ['0', 0],
+    [' 12 ', 12],
+    ['20', 20],
+  ])('accepts in-range value %j', (raw, expected) => {
+    expect(parseStoredEditorZoomLevel(raw)).toBe(expected);
+  });
+
+  it.each([null, '', '   ', '1.5', '-6', '21', 'abc', 'NaN', 'Infinity'])('falls back to default for %j', (raw) => {
+    expect(parseStoredEditorZoomLevel(raw)).toBe(DEFAULT_EDITOR_ZOOM_LEVEL);
+  });
+});
+
+describe('clampEditorZoomLevel', () => {
+  it('clamps and rounds values to the allowed range', () => {
+    expect(clampEditorZoomLevel(-100)).toBe(MIN_EDITOR_ZOOM_LEVEL);
+    expect(clampEditorZoomLevel(100)).toBe(MAX_EDITOR_ZOOM_LEVEL);
+    expect(clampEditorZoomLevel(2.4)).toBe(2);
+    expect(clampEditorZoomLevel(2.6)).toBe(3);
+    expect(clampEditorZoomLevel(4)).toBe(4);
+  });
+
+  it('returns the default for non-finite values', () => {
+    expect(clampEditorZoomLevel(Number.NaN)).toBe(DEFAULT_EDITOR_ZOOM_LEVEL);
+    expect(clampEditorZoomLevel(Number.POSITIVE_INFINITY)).toBe(DEFAULT_EDITOR_ZOOM_LEVEL);
+  });
+});
+
 describe('parseStoredSidebarCollapsed', () => {
   it.each([
     ['1', true],
@@ -93,14 +131,17 @@ describe('localStorage helpers', () => {
   it('reads stored values with defaults', () => {
     expect(readStoredSplitRatio()).toBe(50);
     expect(readStoredSidebarCollapsed()).toBe(false);
+    expect(readStoredEditorZoomLevel()).toBe(DEFAULT_EDITOR_ZOOM_LEVEL);
 
     window.localStorage.setItem(SPLIT_RATIO_STORAGE_KEY, '61.5');
     window.localStorage.setItem(SIDEBAR_STORAGE_KEY, '1');
+    window.localStorage.setItem(EDITOR_ZOOM_STORAGE_KEY, '4');
     expect(readStoredSplitRatio()).toBe(61.5);
     expect(readStoredSidebarCollapsed()).toBe(true);
+    expect(readStoredEditorZoomLevel()).toBe(4);
   });
 
-  it('persists split ratio and sidebar state', () => {
+  it('persists split ratio, sidebar state, and editor zoom', () => {
     persistSplitRatio(64);
     expect(window.localStorage.getItem(SPLIT_RATIO_STORAGE_KEY)).toBe('64');
 
@@ -109,6 +150,11 @@ describe('localStorage helpers', () => {
 
     persistSidebarCollapsed(false);
     expect(window.localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('0');
+
+    persistEditorZoomLevel(7);
+    expect(window.localStorage.getItem(EDITOR_ZOOM_STORAGE_KEY)).toBe('7');
+    persistEditorZoomLevel(999);
+    expect(window.localStorage.getItem(EDITOR_ZOOM_STORAGE_KEY)).toBe(String(MAX_EDITOR_ZOOM_LEVEL));
   });
 
   it('reads defaults when localStorage.getItem throws', () => {
@@ -117,6 +163,7 @@ describe('localStorage helpers', () => {
     });
     expect(readStoredSplitRatio()).toBe(50);
     expect(readStoredSidebarCollapsed()).toBe(false);
+    expect(readStoredEditorZoomLevel()).toBe(DEFAULT_EDITOR_ZOOM_LEVEL);
   });
 
   it('does not throw when localStorage.setItem throws', () => {
@@ -125,5 +172,6 @@ describe('localStorage helpers', () => {
     });
     expect(() => persistSplitRatio(55)).not.toThrow();
     expect(() => persistSidebarCollapsed(true)).not.toThrow();
+    expect(() => persistEditorZoomLevel(3)).not.toThrow();
   });
 });

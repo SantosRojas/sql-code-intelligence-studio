@@ -59,7 +59,7 @@ La aplicación está preparada para Docker Compose y Dokploy. No instala ni aloj
 - Recuperación de definiciones desde `sys.objects`, `sys.schemas` y `sys.sql_modules`.
 - Detección de objetos cifrados con `WITH ENCRYPTION`: indicador «Cifrado» en el explorador, mensaje explicativo con código `OBJECT_ENCRYPTED`, distinción de falta de permiso `VIEW DEFINITION` y guía para recuperar el código fuente desde control de versiones, SSDT o un DACPAC.
 - Análisis local de un archivo `.sql` o T-SQL pegado mediante `/api/analyze`, identificado como fuente local y no como definición recuperada de SQL Server.
-- Editor Monaco de solo lectura con resaltado SQL, plegado, búsqueda y navegación por líneas.
+- Editor Monaco de solo lectura con resaltado SQL, plegado, búsqueda, navegación por líneas y zoom tipo VS Code (`Ctrl/Cmd` + rueda, `Ctrl/Cmd` + `+`/`-`/`0`, controles `- 100% +` en la barra y nivel persistente).
 - Selección de gramática ScriptDom compatible con SQL Server 2008 (T-SQL 100) y versiones posteriores.
 - Diagrama interactivo con distribución automática ELK.js, zoom, minimapa y selección de nodos.
 - Vista `Código + Diagrama` con divisor accesible y sincronización bidireccional editor↔flujo.

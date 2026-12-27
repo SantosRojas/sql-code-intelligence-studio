@@ -2,8 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import {
   AlertCircle, ArrowDownToLine, ArrowLeftRight, Braces, Check, ChevronDown, ChevronsLeft,
   CircleHelp, Code2, Columns2, Copy, Database, FileCode2, FileSearch, KeyRound, Layers3,
-  LockKeyhole, LogOut, Maximize2, Minimize2, Network, RefreshCw, Search, Server, Settings2,
-  ShieldCheck, Table2, Workflow,
+  LockKeyhole, LogOut, Maximize2, Minimize2, Minus, Network, Plus, RefreshCw, Search, Server,
+  Settings2, ShieldCheck, Table2, Workflow,
 } from 'lucide-react';
 import ThemeToggle from './components/ThemeToggle';
 import ToastBanner, { type Notice } from './components/ToastBanner';
@@ -25,6 +25,7 @@ import {
   parseAllowedHostEntry,
 } from './lib/sqlMetadata';
 import { useCodeFlowSync } from './hooks/useCodeFlowSync';
+import { useEditorZoom } from './hooks/useEditorZoom';
 import { useSidebarCollapsed } from './hooks/useSidebarCollapsed';
 import { useSplitRatio } from './hooks/useSplitRatio';
 import { useStudioTheme } from './hooks/useStudioTheme';
@@ -119,6 +120,7 @@ export default function App() {
     handleSplitterPointerDown, handleSplitterKeyDown, resetSplitRatio,
   } = useSplitRatio();
   const { sidebarCollapsed, setSidebarCollapsed } = useSidebarCollapsed();
+  const editorZoom = useEditorZoom();
   const {
     isViewFullscreen, workspaceRef, toggleFullscreenView, exitFullscreenView,
   } = useWorkspaceFullscreen(Boolean(activeObject));
@@ -763,13 +765,46 @@ export default function App() {
     <div className="editor-panel">
       <div className="editor-toolbar">
         <span><span className="file-dot" /> {activeObject.isLocal ? `${activeObject.objectName}.sql` : `${activeObject.schemaName}.${activeObject.objectName}.sql`}</span>
-        <span className="editor-toolbar-meta">
-          {selectedFlowNode ? (
-            <>
-              <Workflow size={12} /> En foco: {selectedFlowNode.title} · L{selectedFlowNode.lineStart}
-              {selectedFlowNode.lineEnd > selectedFlowNode.lineStart ? `–${selectedFlowNode.lineEnd}` : ''}
-            </>
-          ) : 'Solo lectura · T-SQL'}
+        <span className="editor-toolbar-side">
+          <span className="editor-toolbar-meta">
+            {selectedFlowNode ? (
+              <>
+                <Workflow size={12} /> En foco: {selectedFlowNode.title} · L{selectedFlowNode.lineStart}
+                {selectedFlowNode.lineEnd > selectedFlowNode.lineStart ? `–${selectedFlowNode.lineEnd}` : ''}
+              </>
+            ) : 'Solo lectura · T-SQL'}
+          </span>
+          <div className="editor-zoom" role="group" aria-label="Zoom del código">
+            <button
+              type="button"
+              className="editor-zoom-button"
+              onClick={editorZoom.zoomOut}
+              disabled={!editorZoom.canZoomOut}
+              aria-label="Reducir zoom del código"
+              title="Reducir zoom del código (Ctrl/Cmd -)"
+            >
+              <Minus size={12} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="editor-zoom-value"
+              onClick={editorZoom.resetZoom}
+              aria-label={`Zoom del código ${editorZoom.zoomPercent}%. Restablecer zoom`}
+              title="Restablecer zoom del código (Ctrl/Cmd 0)"
+            >
+              {editorZoom.zoomPercent}%
+            </button>
+            <button
+              type="button"
+              className="editor-zoom-button"
+              onClick={editorZoom.zoomIn}
+              disabled={!editorZoom.canZoomIn}
+              aria-label="Aumentar zoom del código"
+              title="Aumentar zoom del código (Ctrl/Cmd +)"
+            >
+              <Plus size={12} aria-hidden="true" />
+            </button>
+          </div>
         </span>
       </div>
       <Suspense fallback={<PanelLoading label="Cargando editor SQL…" />}>
@@ -779,7 +814,7 @@ export default function App() {
           theme={resolvedTheme === 'dark' ? 'studio-dark' : 'studio-light'}
           value={activeObject.definition}
           onMount={handleEditorMount}
-          options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, lineHeight: 21, fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace", wordWrap: 'on', scrollBeyondLastLine: false, automaticLayout: true, renderLineHighlight: 'all', contextmenu: true, folding: true, glyphMargin: false, smoothScrolling: true, mouseWheelZoom: true, padding: { top: 16, bottom: 20 }, stickyScroll: { enabled: true } }}
+          zoom={editorZoom}
         />
       </Suspense>
       {analysis && analysis.diagnostics.length > 0 && (

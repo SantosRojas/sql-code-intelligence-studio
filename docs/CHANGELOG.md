@@ -2,10 +2,17 @@
 
 ## Unreleased
 
+### Editor SQL con zoom tipo VS Code
+
+- Zoom de fuente en todo el área del editor (código, margen de líneas y scrollbar) con `Ctrl/Cmd` + rueda del ratón.
+- Atajos `Ctrl/Cmd` + `+`/`=` (aumentar), `Ctrl/Cmd` + `-` (reducir) y `Ctrl/Cmd` + `0` (restablecer).
+- Controles `- 100% +` en la barra del editor y persistencia del nivel de zoom en `localStorage`.
+
 ### Lanzador local para Windows
 
 - Añadidos `sql-studio.cmd` y `scripts/sql-studio.ps1` para iniciar, detener, reiniciar, ver estado y seguir logs en Windows con Docker local, Podman local, Podman en WSL o Docker en WSL.
 - El lanzador crea `.env` desde `.env.example`, genera `APP_ACCESS_TOKEN` si falta y solo administra `web`, `api` y `parser`; nunca inicia ni detiene contenedores SQL Server externos.
+- Al reconstruir imágenes usa `--build --force-recreate` para evitar que `podman-compose` mantenga contenedores con la imagen anterior; con `-NoBuild` inicia sin recrear.
 
 ### Seguridad y robustez de la API
 

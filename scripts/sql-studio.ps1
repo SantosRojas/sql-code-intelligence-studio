@@ -459,7 +459,10 @@ function Start-Studio {
 
     Write-Info "Runtime seleccionado: $($script:ActiveRuntime.Label)"
     $upArgs = @('up', '-d')
-    if (-not $SkipBuild) { $upArgs += '--build' }
+    if (-not $SkipBuild) {
+        # podman-compose no siempre recrea al cambiar la imagen tras --build.
+        $upArgs += @('--build', '--force-recreate')
+    }
     $upArgs += $script:Services
     $code = Invoke-Compose -Arguments $upArgs
     if ($code -ne 0) {
