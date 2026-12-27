@@ -20,6 +20,8 @@ internal sealed class ParserMetrics
 
     private readonly ConcurrentDictionary<(string CompatibilityLevel, string Valid), long> _analyzeRequests = new();
     private readonly ConcurrentDictionary<string, long> _analyzeErrors = new(StringComparer.Ordinal);
+    private long _cacheHits;
+    private long _cacheMisses;
     private readonly Lock _histogramLock = new();
     private readonly long[] _durationBucketCounts = new long[DurationBuckets.Length];
     private long _durationCount;
@@ -48,6 +50,14 @@ internal sealed class ParserMetrics
     {
         var normalized = NormalizeErrorReason(reason);
         _analyzeErrors.AddOrUpdate(normalized, 1L, static (_, current) => current + 1L);
+    }
+
+    public void RecordCacheLookup(bool hit)
+    {
+        if (hit)
+            Interlocked.Increment(ref _cacheHits);
+        else
+            Interlocked.Increment(ref _cacheMisses);
     }
 
     public string RenderPrometheus()
@@ -94,6 +104,11 @@ internal sealed class ParserMetrics
         sb.Append(CultureInfo.InvariantCulture, $"analyze_duration_seconds_bucket{{le=\"+Inf\"}} {countSnapshot}\n");
         sb.Append(CultureInfo.InvariantCulture, $"analyze_duration_seconds_sum {sumSnapshot:0.######}\n");
         sb.Append(CultureInfo.InvariantCulture, $"analyze_duration_seconds_count {countSnapshot}\n");
+
+        sb.Append("# HELP analyze_cache_lookups_total Total analysis cache lookups by result.\n");
+        sb.Append("# TYPE analyze_cache_lookups_total counter\n");
+        sb.Append(CultureInfo.InvariantCulture, $"analyze_cache_lookups_total{{result=\"hit\"}} {Interlocked.Read(ref _cacheHits)}\n");
+        sb.Append(CultureInfo.InvariantCulture, $"analyze_cache_lookups_total{{result=\"miss\"}} {Interlocked.Read(ref _cacheMisses)}\n");
 
         sb.Append("# HELP analyze_errors_total Total number of rejected or failed T-SQL analysis requests.\n");
         sb.Append("# TYPE analyze_errors_total counter\n");

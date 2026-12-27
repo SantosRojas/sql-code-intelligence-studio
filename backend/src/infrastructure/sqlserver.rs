@@ -1,4 +1,9 @@
-use std::time::Duration;
+use std::{
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 
 use secrecy::{ExposeSecret, SecretString};
 use tiberius::{AuthMethod, Client, Config, Row};
@@ -162,12 +167,120 @@ fn sql_failed(message: &'static str, detail: impl ToString) -> AppError {
     AppError::upstream("SQL_UNAVAILABLE", message, detail)
 }
 
+const POOL_IDLE_TTL: Duration = Duration::from_secs(60);
+const MAX_IDLE_PER_KEY: usize = 2;
+const MAX_IDLE_TOTAL: usize = 16;
+
+/// Identity of a pooled TDS session. The password contributes only a non-reversible
+/// in-process fingerprint so a wrong password can never reuse an authenticated session.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PoolKey {
+    host: String,
+    port: u16,
+    database: String,
+    username: String,
+    password_fingerprint: u64,
+    trust_server_certificate: bool,
+}
+
+impl PoolKey {
+    fn from_settings(settings: &ConnectionSettings<'_>) -> Self {
+        let mut hasher = DefaultHasher::new();
+        settings.password.expose_secret().hash(&mut hasher);
+        Self {
+            host: settings.host.to_ascii_lowercase(),
+            port: settings.port,
+            database: settings.database.to_ascii_lowercase(),
+            username: settings.username.to_ascii_lowercase(),
+            password_fingerprint: hasher.finish(),
+            trust_server_certificate: settings.trust_server_certificate,
+        }
+    }
+}
+
+struct PooledClient {
+    client: SqlClient,
+    idle_since: Instant,
+}
+
+#[derive(Default)]
+struct ConnectionPool {
+    idle: HashMap<PoolKey, Vec<PooledClient>>,
+    total: usize,
+}
+
+static CONNECTION_POOL: LazyLock<Mutex<ConnectionPool>> =
+    LazyLock::new(|| Mutex::new(ConnectionPool::default()));
+
+fn take_pooled(key: &PoolKey) -> Option<SqlClient> {
+    let mut pool = CONNECTION_POOL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = Instant::now();
+    let mut reusable = None;
+    let mut removed = 0usize;
+    let mut key_empty = false;
+    if let Some(entries) = pool.idle.get_mut(key) {
+        while let Some(entry) = entries.pop() {
+            removed += 1;
+            if now.duration_since(entry.idle_since) < POOL_IDLE_TTL {
+                reusable = Some(entry.client);
+                break;
+            }
+        }
+        key_empty = entries.is_empty();
+    }
+    pool.total = pool.total.saturating_sub(removed);
+    if key_empty {
+        pool.idle.remove(key);
+    }
+    reusable
+}
+
+fn release_pooled(key: PoolKey, client: SqlClient) {
+    let mut pool = CONNECTION_POOL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if pool.total >= MAX_IDLE_TOTAL {
+        return;
+    }
+    let entries = pool.idle.entry(key.clone()).or_default();
+    if entries.len() >= MAX_IDLE_PER_KEY {
+        return;
+    }
+    entries.push(PooledClient {
+        client,
+        idle_since: Instant::now(),
+    });
+    pool.total += 1;
+}
+
+/// Acquires a pooled session for the same validated target/credentials, or opens a new one.
+/// Returns whether the client came from the pool so callers can retry stale connections once.
+async fn acquire_pooled(
+    connection: &SqlConnectionRequest,
+    allowed_hosts: &[String],
+) -> Result<(SqlClient, bool, PoolKey), AppError> {
+    let settings = ConnectionSettings::try_from(connection)?;
+    validate_allowed_target(settings.host, settings.port, allowed_hosts)?;
+    let key = PoolKey::from_settings(&settings);
+    if let Some(client) = take_pooled(&key) {
+        return Ok((client, true, key));
+    }
+    let client = connect_settings(&settings).await?;
+    Ok((client, false, key))
+}
+
 async fn connect(
     connection: &SqlConnectionRequest,
     allowed_hosts: &[String],
 ) -> Result<SqlClient, AppError> {
     let settings = ConnectionSettings::try_from(connection)?;
     validate_allowed_target(settings.host, settings.port, allowed_hosts)?;
+    connect_settings(&settings).await
+}
+
+async fn connect_settings(settings: &ConnectionSettings<'_>) -> Result<SqlClient, AppError> {
     let mut config = Config::new();
     config.host(settings.host);
     config.port(settings.port);
@@ -259,8 +372,6 @@ pub async fn search_objects(
     let search = search.to_owned();
     let object_type = normalize_object_type(&request.object_type)?;
 
-    let mut client = connect(&request.connection, allowed_hosts).await?;
-
     // Static SQL only. User-provided values are always passed as TDS parameters.
     // sys.objects/sys.schemas/sys.sql_modules exist on SQL Server 2005+ (including 2008/R2).
     let sql = r#"
@@ -282,18 +393,38 @@ pub async fn search_objects(
         ORDER BY s.name, o.name
     "#;
 
-    let rows = match timeout(Duration::from_secs(20), async {
-        client
-            .query(sql, &[&take, &search, &object_type])
-            .await?
-            .into_first_result()
-            .await
-    })
-    .await
-    {
-        Err(_) => return Err(sql_timeout("search-objects")),
-        Ok(Err(error)) => return Err(sql_failed(SEARCH_MESSAGE, error)),
-        Ok(Ok(rows)) => rows,
+    let mut attempt = 0;
+    let rows = loop {
+        let (mut client, from_pool, key) =
+            acquire_pooled(&request.connection, allowed_hosts).await?;
+        let result = timeout(Duration::from_secs(20), async {
+            client
+                .query(sql, &[&take, &search, &object_type])
+                .await?
+                .into_first_result()
+                .await
+        })
+        .await;
+        match result {
+            Err(_) => {
+                if from_pool && attempt == 0 {
+                    attempt += 1;
+                    continue;
+                }
+                return Err(sql_timeout("search-objects"));
+            }
+            Ok(Err(error)) => {
+                if from_pool && attempt == 0 {
+                    attempt += 1;
+                    continue;
+                }
+                return Err(sql_failed(SEARCH_MESSAGE, error));
+            }
+            Ok(Ok(rows)) => {
+                release_pooled(key, client);
+                break rows;
+            }
+        }
     };
 
     Ok(rows
@@ -322,8 +453,6 @@ pub async fn get_object(
         "El esquema y el nombre del objeto son obligatorios.",
     )?;
 
-    let mut client = connect(&request.connection, allowed_hosts).await?;
-
     let sql = r#"
         SELECT TOP 1
             s.name AS schema_name,
@@ -342,18 +471,38 @@ pub async fn get_object(
           AND o.type IN ('P', 'V', 'FN', 'IF', 'TF')
     "#;
 
-    let rows = match timeout(Duration::from_secs(15), async {
-        client
-            .query(sql, &[&schema, &name])
-            .await?
-            .into_first_result()
-            .await
-    })
-    .await
-    {
-        Err(_) => return Err(sql_timeout("get-object")),
-        Ok(Err(error)) => return Err(sql_failed(OBJECT_MESSAGE, error)),
-        Ok(Ok(rows)) => rows,
+    let mut attempt = 0;
+    let rows = loop {
+        let (mut client, from_pool, key) =
+            acquire_pooled(&request.connection, allowed_hosts).await?;
+        let result = timeout(Duration::from_secs(15), async {
+            client
+                .query(sql, &[&schema, &name])
+                .await?
+                .into_first_result()
+                .await
+        })
+        .await;
+        match result {
+            Err(_) => {
+                if from_pool && attempt == 0 {
+                    attempt += 1;
+                    continue;
+                }
+                return Err(sql_timeout("get-object"));
+            }
+            Ok(Err(error)) => {
+                if from_pool && attempt == 0 {
+                    attempt += 1;
+                    continue;
+                }
+                return Err(sql_failed(OBJECT_MESSAGE, error));
+            }
+            Ok(Ok(rows)) => {
+                release_pooled(key, client);
+                break rows;
+            }
+        }
     };
 
     let row = rows.first().ok_or_else(|| {
@@ -509,6 +658,78 @@ impl SqlMetadataReader {
         }))
     }
 
+    /// Resolves a batch of object references in the current database with a single
+    /// TDS round-trip, preserving `resolve_object` semantics for unqualified names
+    /// (login default schema first, then dbo). Results are keyed by
+    /// `reference_key`-compatible lowercase `schema.name` (or `name` when unqualified).
+    pub async fn resolve_objects(
+        &mut self,
+        targets: &[(Option<String>, String)],
+    ) -> Result<HashMap<String, SqlObjectDefinition>, AppError> {
+        if targets.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let mut normalized: Vec<(String, String)> = Vec::with_capacity(targets.len());
+        for (schema_name, object_name) in targets {
+            let name = require_identifier(object_name, "Nombre de objeto no válido.")?;
+            let schema = schema_name.as_deref().unwrap_or_default().trim();
+            if schema.len() > MAX_IDENTIFIER_LENGTH || schema.chars().any(char::is_control) {
+                return Err(AppError::invalid(
+                    "INVALID_INPUT",
+                    "Nombre de esquema no válido.",
+                ));
+            }
+            normalized.push((schema.to_owned(), name));
+        }
+
+        let sql = build_resolve_objects_query(normalized.len());
+        let mut params: Vec<&dyn tiberius::ToSql> = Vec::with_capacity(normalized.len() * 2);
+        for (schema, name) in &normalized {
+            params.push(schema);
+            params.push(name);
+        }
+
+        let rows = match timeout(Duration::from_secs(15), async {
+            self.client
+                .query(&sql, &params)
+                .await?
+                .into_first_result()
+                .await
+        })
+        .await
+        {
+            Err(_) => return Err(sql_timeout("resolve-objects")),
+            Ok(Err(error)) => return Err(sql_failed(OBJECT_MESSAGE, error)),
+            Ok(Ok(rows)) => rows,
+        };
+
+        let mut resolved = HashMap::with_capacity(rows.len());
+        for row in &rows {
+            let requested_schema = optional_string_column(row, 0).unwrap_or_default();
+            let requested_name = string_column(row, 1);
+            let key = if requested_schema.is_empty() {
+                requested_name.to_lowercase()
+            } else {
+                format!("{requested_schema}.{requested_name}").to_lowercase()
+            };
+            resolved.insert(
+                key,
+                SqlObjectDefinition {
+                    schema_name: string_column(row, 2),
+                    object_name: string_column(row, 3),
+                    object_type: string_column(row, 4),
+                    type_description: string_column(row, 5),
+                    is_encrypted: int_column(row, 6) != 0,
+                    definition: row.get::<&str, _>(7).unwrap_or("").to_string(),
+                    modify_date: row.get::<&str, _>(8).map(str::to_owned),
+                },
+            );
+        }
+
+        Ok(resolved)
+    }
+
     /// Lists direct dependencies tracked by SQL Server metadata. This works
     /// partially for encrypted modules, but omits source line numbers and may
     /// miss dynamic or caller-dependent references, so callers must mark it partial.
@@ -566,11 +787,67 @@ impl SqlMetadataReader {
     }
 }
 
+fn build_resolve_objects_query(count: usize) -> String {
+    let mut sql = String::from("WITH requested(schema_name, object_name) AS (\n");
+    for index in 0..count {
+        let schema_param = index * 2 + 1;
+        let name_param = index * 2 + 2;
+        if index > 0 {
+            sql.push_str("    UNION ALL\n");
+        }
+        sql.push_str(&format!(
+            "    SELECT CAST(@P{schema_param} AS nvarchar(128)), CAST(@P{name_param} AS nvarchar(128))\n"
+        ));
+    }
+    sql.push_str(
+        r#"),
+ranked AS (
+    SELECT
+        r.schema_name AS requested_schema,
+        r.object_name AS requested_name,
+        s.name AS schema_name,
+        o.name AS object_name,
+        o.type AS object_type,
+        o.type_desc AS type_description,
+        CAST(ISNULL(CAST(OBJECTPROPERTYEX(o.object_id, 'IsEncrypted') AS int), 0) AS int) AS is_encrypted,
+        m.definition AS definition,
+        CONVERT(nvarchar(30), o.modify_date, 126) AS modify_date,
+        ROW_NUMBER() OVER (
+            PARTITION BY r.schema_name, r.object_name
+            ORDER BY CASE WHEN r.schema_name = N'' AND s.name = SCHEMA_NAME() THEN 0 ELSE 1 END, s.name
+        ) AS rn
+    FROM requested AS r
+    INNER JOIN sys.objects AS o
+        ON o.name = r.object_name
+        AND o.is_ms_shipped = 0
+        AND o.type IN ('P', 'V', 'FN', 'IF', 'TF', 'U', 'SN')
+    INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+    LEFT JOIN sys.sql_modules AS m ON m.object_id = o.object_id
+    WHERE (r.schema_name <> N'' AND s.name = r.schema_name)
+       OR (r.schema_name = N'' AND s.name IN (SCHEMA_NAME(), N'dbo'))
+)
+SELECT
+    requested_schema,
+    requested_name,
+    schema_name,
+    object_name,
+    object_type,
+    type_description,
+    is_encrypted,
+    definition,
+    modify_date
+FROM ranked
+WHERE rn = 1
+"#,
+    );
+    sql
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectionSettings, normalize_object_type, require_identifier,
-        unavailable_definition_error, validate_allowed_target,
+        ConnectionSettings, PoolKey, build_resolve_objects_query, normalize_object_type,
+        require_identifier, unavailable_definition_error, validate_allowed_target,
     };
     use crate::http::dto::SqlConnectionRequest;
 
@@ -612,6 +889,40 @@ mod tests {
         assert_eq!(settings.host, "::1");
         let allowed = vec!["[::1]:1433".to_string()];
         assert!(validate_allowed_target(settings.host, settings.port, &allowed).is_ok());
+    }
+
+    #[test]
+    fn pool_key_separates_targets_and_password_fingerprints() {
+        let base_request = connection("secret");
+        let base = PoolKey::from_settings(&ConnectionSettings::try_from(&base_request).unwrap());
+
+        let other_password_request = connection("other-secret");
+        let other_password =
+            PoolKey::from_settings(&ConnectionSettings::try_from(&other_password_request).unwrap());
+        assert_ne!(base, other_password);
+
+        let mut other_database_request = connection("secret");
+        other_database_request.database = "OTHER".into();
+        let other_database =
+            PoolKey::from_settings(&ConnectionSettings::try_from(&other_database_request).unwrap());
+        assert_ne!(base, other_database);
+
+        let same_request = connection("secret");
+        let same = PoolKey::from_settings(&ConnectionSettings::try_from(&same_request).unwrap());
+        assert_eq!(base, same);
+    }
+
+    #[test]
+    fn builds_parameterized_batch_resolution_query() {
+        let single = build_resolve_objects_query(1);
+        assert!(single.contains("SELECT CAST(@P1 AS nvarchar(128)), CAST(@P2 AS nvarchar(128))"));
+        assert!(!single.contains("UNION ALL"));
+
+        let batch = build_resolve_objects_query(3);
+        assert!(batch.contains("CAST(@P5 AS nvarchar(128)), CAST(@P6 AS nvarchar(128))"));
+        assert_eq!(batch.matches("UNION ALL").count(), 2);
+        assert!(batch.contains("ROW_NUMBER() OVER"));
+        assert!(batch.contains("o.is_ms_shipped = 0"));
     }
 
     #[test]

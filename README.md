@@ -162,6 +162,7 @@ Consulta `docs/DOKPLOY.md`, `docs/SECURITY.md`, `docs/DEPLOYMENT-CHECKLIST.md` y
 | `PARSER_TIMEOUT_SECONDS` | No | `30` | Timeout de solicitudes al parser (1–120). |
 | `PARSER_ANALYZE_TIMEOUT_SECONDS` | No | `25` | Timeout interno de análisis en el parser. |
 | `PARSER_MAX_CONCURRENT_ANALYSES` | No | `2` | Máximo de análisis T-SQL concurrentes en el parser (1–16). |
+| `PARSER_CACHE_MAX_ENTRIES` | No | `64` | Entradas máximas (LRU) de la caché de análisis deterministas del parser; `0` la desactiva (0–512). |
 | `MAX_SQL_LENGTH` | No | `1000000` | Máximo de caracteres SQL por análisis. |
 | `MAX_OBJECTS_PER_SEARCH` | No | `150` | Máximo de objetos por búsqueda. |
 | `CORS_ALLOWED_ORIGIN` | No | `http://localhost:5173` | Origen permitido para desarrollo. |

@@ -65,7 +65,8 @@ internal static partial class AnalysisEndpoints
         AnalysisConcurrencyLimiter concurrencyLimiter,
         HttpContext httpContext,
         ILogger<AnalysisService> logger,
-        CancellationToken requestAborted)
+        CancellationToken requestAborted,
+        AnalysisCache? cache = null)
     {
         var sqlLength = request.Sql?.Length ?? 0;
         httpContext.Items[CorrelationHelper.SqlLengthItemKey] = sqlLength;
@@ -95,6 +96,19 @@ internal static partial class AnalysisEndpoints
             return ErrorResponse(StatusClientClosedRequest, "CLIENT_CLOSED_REQUEST", "La solicitud fue cancelada por el cliente.");
         }
 
+        string? cacheKey = null;
+        if (cache is { Enabled: true })
+        {
+            cacheKey = AnalysisCache.ComputeKey(request.Sql, request.CompatibilityLevel);
+            if (cache.TryGet(cacheKey, out var cached))
+            {
+                metrics.RecordCacheLookup(hit: true);
+                metrics.RecordAnalysis(request.CompatibilityLevel, cached.IsValid, TimeSpan.Zero);
+                return Results.Ok(cached);
+            }
+            metrics.RecordCacheLookup(hit: false);
+        }
+
         using var timeoutCts = new CancellationTokenSource(options.AnalyzeTimeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, timeoutCts.Token);
 
@@ -119,6 +133,8 @@ internal static partial class AnalysisEndpoints
             var response = await analysisTask.WaitAsync(linkedCts.Token).ConfigureAwait(false);
             var elapsed = Stopwatch.GetElapsedTime(startedAt);
             metrics.RecordAnalysis(request.CompatibilityLevel, response.IsValid, elapsed);
+            if (cacheKey is not null)
+                cache!.Set(cacheKey, response);
             return Results.Ok(response);
         }
         catch (OperationCanceledException) when (requestAborted.IsCancellationRequested)

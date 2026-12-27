@@ -9,7 +9,7 @@ use crate::{
         ExploreDependenciesRequest, SqlObjectDefinition,
     },
     infrastructure::{
-        parser_client::{AnalyzeResponse, ParserClient},
+        parser_client::{AnalyzeResponse, Dependency, ParserClient},
         sqlserver::{self, require_identifier},
     },
     observability::RequestContext,
@@ -25,6 +25,8 @@ const HARD_MAX_NODES: usize = 150;
 /// Bounded concurrency for parallel parser HTTP requests within each BFS frontier.
 /// Keeps SQL Server metadata reads on a single TDS session while reducing parser latency.
 const MAX_CONCURRENT_PARSER_CALLS: usize = 4;
+/// Max object references resolved in one SQL batch (2 parameters per reference).
+const RESOLVE_BATCH_SIZE: usize = 200;
 
 pub async fn explore(
     request: &ExploreDependenciesRequest,
@@ -126,6 +128,37 @@ pub async fn explore(
 
         let analyses = analyze_batch(&batch, parser, compatibility_level, ctx).await?;
 
+        // Prefetch metadata for every new local dependency in this frontier batch with
+        // batched queries instead of one TDS round-trip per dependency.
+        let mut prefetch_targets: Vec<(Option<String>, String)> = Vec::new();
+        let mut prefetch_seen = HashSet::new();
+        for analysis in &analyses {
+            for dependency in &analysis.dependencies {
+                if !matches!(
+                    dependency.kind.as_str(),
+                    "procedure" | "function" | "table-or-view"
+                ) || is_dynamic_dependency(dependency)
+                {
+                    continue;
+                }
+                let Some((schema, dependency_name)) = dependency_target(dependency) else {
+                    continue;
+                };
+                let is_external = dependency.database_name.as_deref().is_some_and(|database| {
+                    !database.eq_ignore_ascii_case(&request.connection.database)
+                }) || dependency.server_name.is_some();
+                if is_external {
+                    continue;
+                }
+                let key = reference_key(schema.as_deref(), &dependency_name);
+                if aliases.contains_key(&key) || !prefetch_seen.insert(key) {
+                    continue;
+                }
+                prefetch_targets.push((schema, dependency_name));
+            }
+        }
+        let mut prefetched = prefetch_resolved_objects(&mut reader, &prefetch_targets).await?;
+
         for ((source_id, object, depth), analysis) in batch.into_iter().zip(analyses) {
             if !analysis.is_valid {
                 notes.push(format!(
@@ -150,12 +183,7 @@ pub async fn explore(
                     continue;
                 }
 
-                if dependency.object_name.as_deref().is_some_and(|dep_name| {
-                    matches!(
-                        dep_name.to_ascii_lowercase().as_str(),
-                        "sp_executesql" | "sp_prepexec" | "sp_prepare" | "sp_execute"
-                    )
-                }) {
+                if is_dynamic_dependency(&dependency) {
                     notes.push(format!(
                         "La llamada {} puede ejecutar SQL dinámico; no se puede expandir su contenido como dependencia estática.",
                         dependency.name
@@ -163,21 +191,12 @@ pub async fn explore(
                     continue;
                 }
 
-                let dependency_name = dependency
-                    .object_name
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                    .or_else(|| dependency.name.rsplit('.').next())
-                    .unwrap_or_default()
-                    .trim();
-                if dependency_name.is_empty() {
+                let Some((dependency_schema, dependency_name)) = dependency_target(&dependency)
+                else {
                     continue;
-                }
-
-                let dependency_schema = dependency
-                    .schema_name
-                    .as_deref()
-                    .filter(|value| !value.is_empty());
+                };
+                let dependency_schema = dependency_schema.as_deref();
+                let dependency_name = dependency_name.as_str();
                 let requested_key = reference_key(dependency_schema, dependency_name);
                 let is_external = dependency.database_name.as_deref().is_some_and(|database| {
                     !database.eq_ignore_ascii_case(&request.connection.database)
@@ -226,9 +245,7 @@ pub async fn explore(
                         break;
                     }
 
-                    let resolved = reader
-                        .resolve_object(dependency_schema, dependency_name)
-                        .await?;
+                    let resolved = prefetched.remove(&requested_key);
                     let (id, node, definition, is_synonym) = match resolved {
                         Some(resolved_object) => {
                             let is_terminal =
@@ -375,6 +392,31 @@ async fn explore_encrypted_root(
             .list_expression_dependencies(&root.schema_name, &root.object_name, max_nodes)
             .await?
     };
+    let mut prefetch_targets: Vec<(Option<String>, String)> = Vec::new();
+    let mut prefetch_seen = HashSet::new();
+    for dependency in &metadata_dependencies {
+        let entity_name = dependency.entity_name.trim();
+        if entity_name.is_empty()
+            || is_external_metadata_dependency(
+                dependency.server_name.as_deref(),
+                dependency.database_name.as_deref(),
+                current_database,
+            )
+        {
+            continue;
+        }
+        let schema = dependency
+            .schema_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let key = reference_key(schema, entity_name);
+        if aliases.contains_key(&key) || !prefetch_seen.insert(key) {
+            continue;
+        }
+        prefetch_targets.push((schema.map(str::to_owned), entity_name.to_string()));
+    }
+    let mut prefetched = prefetch_resolved_objects(reader, &prefetch_targets).await?;
     if max_depth == 0 {
         notes.push("La profundidad configurada es 0; solo se muestra el objeto raíz.".into());
     } else if metadata_dependencies.is_empty() {
@@ -386,7 +428,12 @@ async fn explore_encrypted_root(
             continue;
         }
         let dependency_name = dependency.entity_name.trim();
-        let requested_key = reference_key(dependency.schema_name.as_deref(), dependency_name);
+        let dependency_schema = dependency
+            .schema_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let requested_key = reference_key(dependency_schema, dependency_name);
         let is_external = is_external_metadata_dependency(
             dependency.server_name.as_deref(),
             dependency.database_name.as_deref(),
@@ -438,9 +485,7 @@ async fn explore_encrypted_root(
                 truncated = true;
                 break;
             }
-            let resolved = reader
-                .resolve_object(dependency.schema_name.as_deref(), dependency_name)
-                .await?;
+            let resolved = prefetched.remove(&requested_key);
             let (id, node) = match resolved {
                 Some(resolved_object) => {
                     let is_terminal = matches!(resolved_object.object_type.as_str(), "U" | "SN");
@@ -582,6 +627,46 @@ async fn analyze_batch(
         .collect()
 }
 
+fn is_dynamic_dependency(dependency: &Dependency) -> bool {
+    dependency.object_name.as_deref().is_some_and(|dep_name| {
+        matches!(
+            dep_name.to_ascii_lowercase().as_str(),
+            "sp_executesql" | "sp_prepexec" | "sp_prepare" | "sp_execute"
+        )
+    })
+}
+
+fn dependency_target(dependency: &Dependency) -> Option<(Option<String>, String)> {
+    let name = dependency
+        .object_name
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| dependency.name.rsplit('.').next())
+        .unwrap_or_default()
+        .trim();
+    if name.is_empty() {
+        return None;
+    }
+    let schema = dependency
+        .schema_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    Some((schema, name.to_owned()))
+}
+
+async fn prefetch_resolved_objects(
+    reader: &mut sqlserver::SqlMetadataReader,
+    targets: &[(Option<String>, String)],
+) -> Result<HashMap<String, SqlObjectDefinition>, AppError> {
+    let mut resolved = HashMap::new();
+    for chunk in targets.chunks(RESOLVE_BATCH_SIZE) {
+        resolved.extend(reader.resolve_objects(chunk).await?);
+    }
+    Ok(resolved)
+}
+
 fn classify_node_status(
     is_terminal: bool,
     has_definition: bool,
@@ -655,9 +740,49 @@ fn metadata_display_name(schema: Option<&str>, object: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_node_status, is_external_metadata_dependency, metadata_display_name, object_id,
-        reference_key,
+        classify_node_status, dependency_target, is_dynamic_dependency,
+        is_external_metadata_dependency, metadata_display_name, object_id, reference_key,
     };
+    use crate::infrastructure::parser_client::Dependency;
+
+    fn dependency(schema_name: Option<&str>, object_name: Option<&str>, name: &str) -> Dependency {
+        Dependency {
+            name: name.into(),
+            kind: "procedure".into(),
+            line: 1,
+            schema_name: schema_name.map(str::to_owned),
+            object_name: object_name.map(str::to_owned),
+            database_name: None,
+            server_name: None,
+        }
+    }
+
+    #[test]
+    fn detects_dynamic_sql_helpers_and_normalizes_dependency_targets() {
+        assert!(is_dynamic_dependency(&dependency(
+            Some("sys"),
+            Some("sp_executesql"),
+            "sys.sp_executesql"
+        )));
+        assert!(!is_dynamic_dependency(&dependency(
+            Some("dbo"),
+            Some("sp_ventas"),
+            "dbo.sp_ventas"
+        )));
+
+        assert_eq!(
+            dependency_target(&dependency(Some(" dbo "), Some(" Ventas "), "x")),
+            Some((Some("dbo".to_string()), "Ventas".to_string()))
+        );
+        assert_eq!(
+            dependency_target(&dependency(Some("   "), None, "dbo.sp_ventas")),
+            Some((None, "sp_ventas".to_string()))
+        );
+        assert_eq!(
+            dependency_target(&dependency(Some("dbo"), Some("   "), "dbo.")),
+            None
+        );
+    }
 
     #[test]
     fn classifies_encrypted_dependencies_as_opaque_nodes() {

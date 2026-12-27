@@ -27,6 +27,9 @@ builder.Services.AddSingleton<AnalysisService>();
 builder.Services.AddSingleton<ParserMetrics>();
 builder.Services.AddSingleton(ParserOptions.FromEnvironment());
 builder.Services.AddSingleton<AnalysisConcurrencyLimiter>();
+builder.Services.AddSingleton(
+    new AnalysisCache(AnalysisCache.ResolveMaxEntries(
+        Environment.GetEnvironmentVariable("PARSER_CACHE_MAX_ENTRIES"))));
 
 var app = builder.Build();
 app.UseCorrelationAndRequestLogging();
