@@ -69,6 +69,7 @@
 - CI con `fmt`, `clippy -D warnings`, pruebas Rust, cobertura .NET con umbrales, Vitest con umbrales, ESLint, build, auditoría npm, smoke E2E, validación de Compose y build de las tres imágenes; Dependabot semanal.
 - ADRs `docs/adr/0001`–`0008`, documentación viva actualizada y plan `odd/tasks` cerrado.
 - Corregido test Rust intermitente de logging (`structured_json_logs_include_request_id_and_never_contain_secrets`) aislándolo en su propio binario de test con subscriber global.
+- Corregido el arranque del contenedor `web` con rootfs de solo lectura: Nginx genera `real-ip.conf` en `/tmp` (writable) en lugar de `/etc/nginx/snippets`. El job `containers` ahora levanta el stack con `--wait` y verifica `/health`, `/health/ready`, `/` y el bloqueo `403` de `/metrics`.
 
 ## 0.3.0 — Dependencias recursivas y linaje de datos
 

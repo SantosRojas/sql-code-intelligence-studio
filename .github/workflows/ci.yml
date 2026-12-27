@@ -111,6 +111,24 @@ jobs:
         run: docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet
       - name: Build all service images
         run: docker compose -f docker-compose.yml -f docker-compose.local.yml build --parallel
+      - name: Smoke test container startup and nginx proxy
+        env:
+          APP_ACCESS_TOKEN: 0123456789abcdef0123456789abcdef0123456789abcdef
+          SQL_ALLOWED_HOSTS: sql01.internal
+          APP_PORT: "8088"
+        run: |
+          set -euo pipefail
+          compose=(docker compose -f docker-compose.yml -f docker-compose.local.yml)
+          cleanup() {
+            "${compose[@]}" logs --tail=80 web api parser || true
+            "${compose[@]}" down -v || true
+          }
+          trap cleanup EXIT
+          "${compose[@]}" up -d --wait --wait-timeout 120
+          curl -fsS http://localhost:8088/health | grep -q '"status":"ok"'
+          curl -fsS http://localhost:8088/health/ready | grep -q '"status":"ready"'
+          curl -fsS -o /dev/null http://localhost:8088/
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8088/metrics)" = "403"
 
   container-scan:
     name: SBOM and vulnerability scan (${{ matrix.service }})
