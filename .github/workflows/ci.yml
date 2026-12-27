@@ -38,7 +38,7 @@ jobs:
         run: cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info --fail-under-lines 55 --fail-under-functions 65
       - name: Upload backend coverage artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-coverage
           path: backend/lcov.info
@@ -81,7 +81,7 @@ jobs:
         run: python3 parser.tests/check_coverage.py parser.tests/TestResults --min-line 78 --min-branch 74
       - name: Upload parser coverage artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: parser-coverage
           path: parser.tests/TestResults
@@ -159,7 +159,7 @@ jobs:
           exit-code: '1'
       - name: Upload SBOM artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-${{ matrix.service }}
           path: sbom-${{ matrix.service }}.cdx.json
@@ -193,7 +193,7 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: Upload coverage artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: web-coverage
           path: web/coverage
